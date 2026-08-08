@@ -100,25 +100,46 @@ if (await shouldDownload(filesToExtract)) {
   await downloadBinary(url, sevenZipPath);
 
   console.log("Extracting 7z");
-  const extractor = url.endsWith(".7z")
-    ? spawnSync(
-        path.join(distPath, "7zr.exe"),
-        ["x", "-y", "-o" + distPath, sevenZipPath, ...filesToExtract],
-        {
-          stdio: ["ignore", "inherit", "inherit"],
-        },
-      )
-    : spawnSync(
-        "tar",
-        ["xvf", sevenZipPath, "-v", "-C", distPath, ...filesToExtract],
-        {
-          stdio: ["ignore", "inherit", "inherit"],
-        },
-      );
+
+  const isSevenZip = url.endsWith(".7z");
+  let extractor;
+
+  if (isSevenZip) {
+    // Windows: 7zr.exe を使用
+    extractor = spawnSync(
+      path.join(distPath, "7zr.exe"),
+      ["x", "-y", "-o" + distPath, sevenZipPath, ...filesToExtract],
+      { stdio: ["ignore", "inherit", "inherit"] }
+    );
+  } else {
+    // Linux/macOS: 標準の tar コマンドを使用
+    extractor = spawnSync(
+      "tar",
+      ["-xf", sevenZipPath, "-C", distPath, ...filesToExtract],
+      { stdio: ["ignore", "inherit", "inherit"] }
+    );
+  }
 
   if (extractor.status !== 0) {
     console.error("Failed to extract 7z");
     process.exit(1);
+  }
+
+  // Linux/macOS の場合は、展開したバイナリに実行権限を付与する
+  if (process.platform !== "win32") {
+    const binaryName = process.platform === "darwin" ? "7zz" : "7zzs";
+    const binaryPath = path.join(distPath, binaryName);
+
+    if (fs.existsSync(binaryPath)) {
+      const chmodResult = spawnSync("chmod", ["+x", binaryPath]);
+      if (chmodResult.status !== 0) {
+        console.error(`Failed to grant execute permission to ${binaryName}`);
+        process.exit(1);
+      }
+      console.log(`Granted execute permission to ${binaryName}`);
+    } else {
+      console.warn(`Warning: ${binaryName} not found at ${binaryPath}, skipping chmod`);
+    }
   }
 
   await fs.promises.writeFile(versionFilePath, sevenZipVersion);

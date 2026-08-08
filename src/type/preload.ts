@@ -228,6 +228,16 @@ export const engineSettingSchema = z.object({
     .default("engineDefault"),
 });
 export type EngineSettingType = z.infer<typeof engineSettingSchema>;
+export const linuxEngineSettingSchema = z.object({
+  // 空文字列なら実行時に ~/.local/share/AivisSpeech-Engine を自動解決する
+  modelsParentPath: z.string().default(""),
+  // 未指定なら実行時に論理コア数の半分を自動計算する（ホスト依存の値のためスキーマ上のデフォルト値は持たせない）
+  cpuNumThreads: z.number().int().positive().optional(),
+  loadAllModels: z.boolean().default(true),
+  // Dockerイメージの自動pullを行うか（true: --pull always, false: --pull never）
+  autoUpdate: z.boolean().default(false),
+});
+export type LinuxEngineSettingType = z.infer<typeof linuxEngineSettingSchema>;
 
 export type DefaultStyleId = {
   engineId: EngineId;
@@ -457,6 +467,7 @@ export function getConfigSchema({ isMac }: { isMac: boolean }) {
         .array()
         .default(defaultToolbarButtonSetting),
       engineSettings: z.record(engineIdSchema, engineSettingSchema).default({}),
+      linuxEngineSettings: linuxEngineSettingSchema.default({}),
       userCharacterOrder: speakerIdSchema.array().default([]),
       defaultStyleIds: z
         .object({

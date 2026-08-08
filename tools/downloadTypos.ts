@@ -168,46 +168,37 @@ async function downloadAndUnarchive({ url }: { url: string }) {
   }
 
   const responseStream = Readable.fromWeb(response.body as ReadableStream);
-  const compressedFilePath = `${TYPOS_DIRECTORY_PATH}/typos${currentOS === OS.WINDOWS ? ".zip" : ".tar.gz"}`;
+  const extension = currentOS === OS.WINDOWS ? ".zip" : ".tar.gz";
+  const compressedFilePath = join(TYPOS_DIRECTORY_PATH, `typos${extension}`);
+
   const fileStream = fsSync.createWriteStream(compressedFilePath);
   await pipeline(responseStream, fileStream);
 
   if (currentOS === OS.WINDOWS) {
     // Windows用のZIPファイルを解凍
     await runCommand({
-      command: `"${sevenZipBinaryPath}" x ${compressedFilePath} -o${TYPOS_DIRECTORY_PATH}`,
+      command: `"${sevenZipBinaryPath}" x "${compressedFilePath}" -o"${TYPOS_DIRECTORY_PATH}" -y`,
       description: "Extracting typos binary",
     });
   } else {
-    const archiveFilePath = `${TYPOS_DIRECTORY_PATH}/typos.tar`;
-
-    // .tar.gzファイルの解凍
+    // Linux / macOS: システム標準の tar コマンドを使用（7-Zipの2段階解凍を回避）
     await runCommand({
-      command: `"${sevenZipBinaryPath}" e ${compressedFilePath} -o${TYPOS_DIRECTORY_PATH} -y`,
-      description: "Extracting typos.tar.gz file",
+      command: `tar -xzf "${compressedFilePath}" -C "${TYPOS_DIRECTORY_PATH}"`,
+      description: "Extracting typos.tar.gz file using tar",
     });
 
-    // tarファイルの解凍
+    // 実行権限の付与 (パスを二重引用符で囲む)
     await runCommand({
-      command: `"${sevenZipBinaryPath}" x ${archiveFilePath} -o${TYPOS_DIRECTORY_PATH} -y`,
-      description: "Extracting typos.tar file",
-    });
-
-    // バイナリに実行権限を付与
-    await runCommand({
-      command: `chmod +x ${TYPOS_DIRECTORY_PATH}/typos`,
+      command: `chmod +x "${join(TYPOS_DIRECTORY_PATH, "typos")}"`,
       description: "Granting execute permissions to typos binary",
     });
-
-    // 解凍後にアーカイブファイルを削除
-    await fs.rm(archiveFilePath);
   }
 
   // typosのバージョンを保存
   const versionFilePath = join(TYPOS_DIRECTORY_PATH, TYPOS_VERSION_FILE_NAME);
   await fs.writeFile(versionFilePath, TYPOS_VERSION);
 
-  // 解凍後に圧縮ファイルを削除
+  // 一時ダウンロードファイルの削除
   await fs.rm(compressedFilePath);
 }
 

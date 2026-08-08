@@ -31,7 +31,8 @@ const WIN_SIGNING_HASH_ALGORITHMS = process.env.WIN_SIGNING_HASH_ALGORITHMS
   : undefined;
 
 const isMac = process.platform === "darwin";
-
+const isWin = process.platform === "win32";
+const isLinux = process.platform === "linux";
 const isArm64 = process.arch === "arm64";
 
 // electron-builderのextraFilesは、ファイルのコピー先としてAivisSpeech.app/Contents/を使用する。
@@ -40,9 +41,9 @@ const isArm64 = process.arch === "arm64";
 // cf: https://k-hyoda.hatenablog.com/entry/2021/10/23/000349#%E8%BF%BD%E5%8A%A0%E5%B1%95%E9%96%8B%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB%E5%85%88%E3%81%AE%E8%A8%AD%E5%AE%9A
 const extraFilePrefix = isMac ? "MacOS/" : "";
 
+const expectedBinary = isWin ? "7za.exe" : isMac ? "7zz" : "7zzs";
 const sevenZipFile = readdirSync(resolve(__dirname, "vendored", "7z")).find(
-  // Windows: 7za.exe, Linux: 7zzs, macOS: 7zz
-  (fileName) => ["7za.exe", "7zzs", "7zz"].includes(fileName),
+  (fileName) => fileName === expectedBinary,
 );
 
 if (!sevenZipFile) {
@@ -91,13 +92,13 @@ const builderOptions = {
       from: "build/README.txt",
       to: extraFilePrefix + "README.txt",
     },
-    {
+    ...(!isLinux && AIVISSPEECH_ENGINE_DIR ? [{
       from: AIVISSPEECH_ENGINE_DIR,
       to: join(
         extraFilePrefix === "MacOS/" ? "Resources/" : "",
         "AivisSpeech-Engine",
       ),
-    },
+    }] : []),
     {
       from: resolve(__dirname, "vendored", "7z", sevenZipFile),
       to: extraFilePrefix + sevenZipFile,
@@ -138,7 +139,9 @@ const builderOptions = {
   linux: {
     artifactName: LINUX_ARTIFACT_NAME !== "" ? LINUX_ARTIFACT_NAME : undefined,
     executableName:
-      LINUX_EXECUTABLE_NAME !== "" ? LINUX_EXECUTABLE_NAME : undefined,
+      (process.env.LINUX_EXECUTABLE_NAME && process.env.LINUX_EXECUTABLE_NAME !== "")
+       ? process.env.LINUX_EXECUTABLE_NAME
+       : "aivisspeech",
     icon: "public/icon.png",
     category: "AudioVideo",
     mimeTypes: ["application/x-aivisspeech"],

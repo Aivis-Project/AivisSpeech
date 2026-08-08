@@ -122,12 +122,17 @@ function joinUrl(baseUrl: string, pathName: string): string {
  * @returns 実際に取得するアップデート情報 JSON の URL
  */
 export function resolveUpdateInfosUrl(defaultUpdateInfosUrl: string): string {
-  const updateTestUrl = getUpdateTestUrl();
+  // [Linux Fork] Linux版はDocker前提の非公式フォークであり、公式の
+  // Windows/macOS向けインストーラーへの更新案内は意味を持たないため、
+  // アップデート確認機能自体を無効化する。
+  if (process.platform === "linux") {
+    return "";
+  }
 
+  const updateTestUrl = getUpdateTestUrl();
   if (updateTestUrl != null) {
     return joinUrl(updateTestUrl, "updateInfos.json");
   }
-
   return defaultUpdateInfosUrl;
 }
 

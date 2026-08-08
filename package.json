@@ -1,6 +1,6 @@
 {
   "name": "AivisSpeech",
-  "version": "999.999.999",
+  "version": "1.0.0-fork",
   "author": "Aivis Project",
   "private": true,
   "main": "./dist/main.js",

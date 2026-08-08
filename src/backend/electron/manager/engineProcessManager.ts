@@ -1,5 +1,7 @@
-import { spawn, ChildProcess } from "child_process";
+import { spawn, spawnSync, ChildProcess } from "child_process";
 import path from "path";
+import fs from "fs";
+import os from "os";
 import treeKill from "tree-kill";
 
 import { app, dialog } from "electron"; // FIXME: ここでelectronをimportするのは良くない
@@ -61,7 +63,7 @@ export class EngineProcessManager {
   /**
    * エンジンを起動する。
    */
-  async runEngine(engineId: EngineId) {
+  async runEngine(engineId: EngineId): Promise<void> {
     const engineInfos = this.engineInfoManager.fetchEngineInfos();
     const engineInfo = engineInfos.find(
       (engineInfo) => engineInfo.uuid === engineId,
@@ -82,6 +84,25 @@ export class EngineProcessManager {
       return;
     }
 
+    if (!(engineId in this.engineProcessContainers)) {
+      this.engineProcessContainers[engineId] = { willQuitEngine: false };
+    }
+    const engineProcessContainer = this.engineProcessContainers[engineId];
+    engineProcessContainer.willQuitEngine = false;
+
+    const engineSetting = this.configManager.get("engineSettings")[engineId];
+    if (engineSetting == undefined)
+      throw new Error(`No such engineSetting: engineId == ${engineId}`);
+
+    const useGpu = engineSetting.useGpu;
+    log.info(`ENGINE ${engineId} mode: ${useGpu ? "GPU" : "CPU"}`);
+
+    // [Linux Fork] LinuxではDocker経由の公式Engineに固定ポート10101で接続するため、
+    // 本家のポート探索ロジックを経由せず専用の起動処理に分岐する
+    if (process.platform === "linux") {
+      return this.runLinuxDockerEngine(engineId, engineInfo, useGpu, engineProcessContainer);
+    }
+
     // { hostname (localhost), port (10101) } <- url (http://localhost:10101)
     const engineHostInfo: HostInfo = {
       protocol: engineInfo.protocol,
@@ -96,7 +117,6 @@ export class EngineProcessManager {
     );
 
     if (!(await isAssignablePort(port, engineHostInfo.hostname))) {
-      // ポートを既に割り当てているプロセスidの取得
       const pid = await getPidFromPort(engineHostInfo);
       if (pid != undefined) {
         const processName = await getProcessNameFromPid(engineHostInfo, pid);
@@ -104,14 +124,11 @@ export class EngineProcessManager {
           `ENGINE ${engineId}: Port ${port} has already been assigned by ${processName ?? "(not found)"} (pid=${pid})`,
         );
       } else {
-        // ポートは使用不可能だがプロセスidは見つからなかった
         log.warn(`ENGINE ${engineId}: Port ${port} was unavailable`);
       }
 
-      // 代替ポートの検索
       const altPort = await findAltPort(port, engineHostInfo.hostname);
 
-      // 代替ポートが見つからないとき
       if (altPort == undefined) {
         log.error(`ENGINE ${engineId}: No Alternative Port Found`);
         dialog.showErrorBox(
@@ -122,7 +139,6 @@ export class EngineProcessManager {
         throw new Error("No Alternative Port Found");
       }
 
-      // 代替ポート情報を更新
       this.engineInfoManager.updateAltPort(engineId, altPort);
       log.warn(
         `ENGINE ${engineId}: Applied Alternative Port: ${port} -> ${altPort}`,
@@ -133,23 +149,6 @@ export class EngineProcessManager {
 
     log.info(`ENGINE ${engineId}: Starting process`);
 
-    if (!(engineId in this.engineProcessContainers)) {
-      this.engineProcessContainers[engineId] = {
-        willQuitEngine: false,
-      };
-    }
-
-    const engineProcessContainer = this.engineProcessContainers[engineId];
-    engineProcessContainer.willQuitEngine = false;
-
-    const engineSetting = this.configManager.get("engineSettings")[engineId];
-    if (engineSetting == undefined)
-      throw new Error(`No such engineSetting: engineId == ${engineId}`);
-
-    const useGpu = engineSetting.useGpu;
-    log.info(`ENGINE ${engineId} mode: ${useGpu ? "GPU" : "CPU"}`);
-
-    // エンジンプロセスの起動
     const enginePath = engineInfo.executionFilePath;
     const args = engineInfo.executionArgs.concat(useGpu ? ["--use_gpu"] : [], [
       "--host",
@@ -175,8 +174,6 @@ export class EngineProcessManager {
       log.error(`ENGINE ${engineId} STDERR: ${data.toString("utf-8")}`);
     });
 
-    // onEngineProcessErrorを一度だけ呼ぶためのフラグ。"error"と"close"がどちらも呼ばれることがある。
-    // 詳細 https://github.com/VOICEVOX/voicevox/pull/1053/files#r1051436950
     let errorNotified = false;
 
     engineProcess.on("error", (err) => {
@@ -203,6 +200,244 @@ export class EngineProcessManager {
           this.onEngineProcessError(engineInfo, new Error(errorMessage));
         }
       }
+    });
+  }
+
+  /**
+  * [Linux Fork] Linux環境：Docker経由でAivisSpeech Engineを起動する。
+  * AivisSpeech-Engine は Linux では Docker 配布のみが公式サポート対象であり、
+  * ポートは 10101 に固定（README記載の公式手順に準拠）。
+  */
+  private async runLinuxDockerEngine(
+    engineId: EngineId,
+    engineInfo: EngineInfo,
+    useGpu: boolean,
+    container: EngineProcessContainer,
+  ): Promise<void> {
+    const port = 10101;
+    const linuxEngineSetting = this.configManager.get("linuxEngineSettings");
+    let modelsParentPath = linuxEngineSetting.modelsParentPath;
+
+    if (!modelsParentPath || modelsParentPath.trim() === "") {
+      // 未設定の場合のみOS標準の場所を解決し、以後再計算しないよう設定に書き込む
+      modelsParentPath = path.join(os.homedir(), ".local", "share", "AivisSpeech-Engine");
+      this.configManager.set("linuxEngineSettings", {
+        ...linuxEngineSetting,
+        modelsParentPath,
+      });
+      log.info(`ENGINE ${engineId}: modelsParentPath was unset. Resolved to default: ${modelsParentPath}`);
+    }
+    // [Linux Fork] Dockerがバインドマウント先を自動作成するとroot所有になり、
+    // コンテナ内の非rootユーザーが書き込めずPermissionErrorになるため、
+    // 事前にホストユーザー権限でディレクトリを作成しておく
+    if (!fs.existsSync(modelsParentPath)) {
+      fs.mkdirSync(modelsParentPath, { recursive: true });
+    }
+
+    const cpuNumThreads =
+      linuxEngineSetting.cpuNumThreads ??
+      Math.max(1, Math.floor(os.cpus().length / 2));
+
+    const loadAllModels = linuxEngineSetting.loadAllModels;
+    const autoUpdate = linuxEngineSetting.autoUpdate;
+
+    const containerName = `aivisspeech-engine-${engineId}`;
+
+    // 前回異常終了したコンテナが残っていれば削除しておく
+    const rmResult = spawnSync("docker", ["rm", "-f", containerName]);
+    if (rmResult.error) {
+      log.warn(`ENGINE ${engineId}: Failed to remove stale container: ${rmResult.error.message}`);
+    }
+
+    const targetImage = useGpu
+      ? "ghcr.io/aivis-project/aivisspeech-engine:nvidia-latest"
+      : "ghcr.io/aivis-project/aivisspeech-engine:cpu-latest";
+    const opponentImage = useGpu
+      ? "ghcr.io/aivis-project/aivisspeech-engine:cpu-latest"
+      : "ghcr.io/aivis-project/aivisspeech-engine:nvidia-latest";
+
+    // [Linux Fork] GPU/CPUは頻繁に切り替えない前提のため、使わない方のイメージ（数GB規模）を
+    // ディスク容量削減のためバックグラウンドで削除する。アプリの起動速度には影響させない。
+    const rmiProcess = spawn("docker", ["rmi", opponentImage]);
+    rmiProcess.stderr?.on("data", (data: Buffer) => {
+      // 未ダウンロード（そもそも存在しない）場合もここに来るが、実害はないためinfoログに留める
+      log.info(`ENGINE ${engineId}: docker rmi ${opponentImage}: ${data.toString("utf-8").trim()}`);
+    });
+    rmiProcess.on("error", (err) => {
+      log.warn(`ENGINE ${engineId}: Failed to spawn docker rmi: ${err.message}`);
+    });
+
+    const dockerArgs = [
+      "run", "--rm",
+      "--name", containerName,
+      "-p", `${port}:${port}`,
+      "-v", `${modelsParentPath}:/home/user/.local/share/AivisSpeech-Engine-Dev`,
+      "-e", "VV_OUTPUT_LOG_UTF8=1",
+      "-e", `VV_HOST=0.0.0.0`,
+      "-e", `VV_PORT=${port}`,
+      "-e", `VV_CPU_NUM_THREADS=${cpuNumThreads}`,
+      "--pull", autoUpdate ? "always" : "never",
+    ];
+
+    if (useGpu) {
+      dockerArgs.push("--gpus", "all");
+    }
+
+    dockerArgs.push(targetImage);
+    // [Linux Fork] 公式イメージのentrypoint.shは、docker run に引数を1つでも追加すると
+    // デフォルトCMD(内部のgosu/poetry起動コマンド)を丸ごと上書きしてしまう仕様になっている
+    // （検証済み: "--load_all_models" だけを渡すと `exec: --: invalid option` で失敗する）。
+    // そのため、引数を渡す場合は起動コマンド全体を明示的に組み立てる必要がある。
+    const engineCommand = [
+      "gosu", "user", "/opt/python/bin/poetry", "run", "python", "./run.py",
+      "--host", "0.0.0.0",
+      "--port", String(port),
+    ];
+    if (loadAllModels) {
+      engineCommand.push("--load_all_models");
+    }
+    dockerArgs.push(...engineCommand);
+
+    const engineProcess = spawn("docker", dockerArgs, { env: { ...process.env } });
+    container.engineProcess = engineProcess;
+
+    let isDockerClosedImmediately = false;
+    let dockerExitCode: number | null = null;
+    let errorNotified = false;
+
+    engineProcess.stdout?.on("data", (data: Buffer) => {
+      log.info(`ENGINE ${engineId} DOCKER_STDOUT: ${data.toString("utf-8")}`);
+    });
+    engineProcess.stderr?.on("data", (data: Buffer) => {
+      log.error(`ENGINE ${engineId} DOCKER_STDERR: ${data.toString("utf-8")}`);
+    });
+    engineProcess.on("close", (code, signal) => {
+      log.info(`ENGINE ${engineId}: Docker container terminated. code=${code}, signal=${signal}`);
+      isDockerClosedImmediately = true;
+      dockerExitCode = code;
+
+      const stopResult = spawnSync("docker", ["stop", containerName]);
+      if (stopResult.error) {
+        log.warn(`ENGINE ${engineId}: Failed to stop container: ${stopResult.error.message}`);
+      }
+
+      if (!container.willQuitEngine) {
+        const errorMessage = "音声合成エンジンが異常終了しました。音声合成エンジンを再起動してください。";
+        if (!errorNotified) {
+          errorNotified = true;
+          this.onEngineProcessError(engineInfo, new Error(errorMessage));
+        }
+      }
+    });
+
+    return new Promise<void>((resolve, reject) => {
+      setTimeout(() => {
+        if (isDockerClosedImmediately) {
+          log.error(`ENGINE ${engineId}: Docker container failed to launch.`);
+          dialog.showErrorBox(
+            "音声合成エンジンの起動に失敗しました",
+            `指定されたポート (${port}番) にてエンジンが起動できませんでした。\n他アプリや別のDockerコンテナが同じポートを使用していないか確認してください。`,
+          );
+          reject(new Error(`Docker container exited immediately with code ${dockerExitCode}`));
+        } else {
+          log.info(`ENGINE ${engineId}: Docker container stable after 3 seconds.`);
+          resolve();
+        }
+      }, 3000);
+    });
+  }
+
+  /**
+   * Windows/macOS用：外部設定ファイル連動型・ローカルプロセス起動処理
+   */
+  private async runWindowsMacLocalEngine(
+    engineId: EngineId,
+    engineInfo: EngineInfo,
+    port: number,
+    useGpu: boolean,
+    modelsParentPath: string,
+    cpuNumThreads: number,
+    loadAllModels: boolean,
+    container: EngineProcessContainer
+  ): Promise<void> {
+    log.info(`ENGINE ${engineId}: Starting local process for Windows/macOS`);
+
+    // Windows/Macのローカルビルド版Engineは、その親階層の直下のフォルダ等に実行ファイル（AivisSpeech-Engine.exeなど）が
+    // 配置されるため、JSON指定がある場合はその親階層をベースに解決し、空文字なら公式のデフォルト位置（executionFilePath）を使用します。
+    let enginePath = engineInfo.executionFilePath;
+    if (modelsParentPath && modelsParentPath.trim() !== "") {
+      const exeFileName = path.basename(engineInfo.executionFilePath);
+      enginePath = path.join(modelsParentPath, exeFileName);
+    }
+    const args = engineInfo.executionArgs.concat(useGpu ? ["--use_gpu"] : [], [
+      "--host",
+      engineInfo.hostname,
+      "--port",
+      port.toString(),
+      "--cpu_num_threads",
+      cpuNumThreads.toString()
+    ]);
+
+    // JSONがtrue（先行ロード有効）の場合のみ、公式の起動引数にフラグを追加
+    if (loadAllModels) {
+      args.push("--load_all_models");
+      log.info(`[Fork-Patch] ENGINE ${engineId}: Pre-loading all voice models activated for Windows/macOS.`);
+    }
+
+    log.info(`ENGINE ${engineId} path: ${enginePath}`);
+    log.info(`ENGINE ${engineId} args: ${JSON.stringify(args)}`);
+
+    const engineProcess = spawn(enginePath, args, {
+      cwd: path.dirname(enginePath),
+      env: { ...process.env, VV_OUTPUT_LOG_UTF8: "1" },
+    });
+    container.engineProcess = engineProcess;
+
+    let isProcessClosedImmediately = false;
+    let localExitCode: number | null = null;
+    let errorNotified = false;
+    engineProcess.stdout?.on("data", (data: Buffer) => {
+      log.info(`ENGINE ${engineId} STDOUT: ${data.toString("utf-8")}`);
+    });
+    engineProcess.stderr?.on("data", (data: Buffer) => {
+      log.error(`ENGINE ${engineId} STDERR: ${data.toString("utf-8")}`);
+    });
+    engineProcess.on("error", (err: Error) => {
+      log.error(`ENGINE ${engineId} ERROR:`, err);
+      if (!errorNotified) {
+        errorNotified = true;
+        this.onEngineProcessError(engineInfo, err);
+      }
+    });
+    engineProcess.on("close", (code: number | null, signal: string | null) => {
+      log.info(`ENGINE ${engineId}: Process terminated due to receipt of signal ${signal}`);
+      log.info(`ENGINE ${engineId}: Process exited with code ${code}`);
+      isProcessClosedImmediately = true;
+      localExitCode = code;
+      if (!container.willQuitEngine) {
+        const errorMessage = "音声合成エンジンが異常終了しました。音声合成エンジンを再起動してください。";
+        if (!errorNotified) {
+          errorNotified = true;
+          this.onEngineProcessError(engineInfo, new Error(errorMessage));
+        }
+      }
+    });
+
+    // ローカルプロセスが安定起動したかを3秒間見守る
+    return new Promise<void>((resolve, reject) => {
+      setTimeout(() => {
+        if (isProcessClosedImmediately) {
+          log.error(`[Fork-Patch] ENGINE ${engineId}: Local process failed to launch immediately.`);
+          dialog.showErrorBox(
+            "音声合成エンジンの起動に失敗しました",
+            `指定されたポート (${port}番) にて内蔵エンジンが起動できませんでした。\n他のアプリケーションが同じポートを既に使用していないか確認してください。`
+          );
+          reject(new Error(`Local engine process exited immediately with code ${localExitCode}`));
+        } else {
+          log.info(`[Fork-Patch] ENGINE ${engineId}: Local engine stable after 3 seconds. Connecting...`);
+          resolve();
+        }
+      }, 3000);
     });
   }
 
