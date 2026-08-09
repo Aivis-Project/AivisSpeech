@@ -1,4 +1,4 @@
-import { spawn, spawnSync, ChildProcess } from "child_process";
+import { execSync, spawn, spawnSync, ChildProcess } from "child_process";
 import path from "path";
 import fs from "fs";
 import os from "os";
@@ -214,12 +214,23 @@ export class EngineProcessManager {
     useGpu: boolean,
     container: EngineProcessContainer,
   ): Promise<void> {
-    const port = 10101;
+    // 設定を一度だけ取得（以降、modelsParentPath・ポート決定の両方で使う）
     const linuxEngineSetting = this.configManager.get("linuxEngineSettings");
-    let modelsParentPath = linuxEngineSetting.modelsParentPath;
 
+    // ポート決定
+    const internalPort = 10101; // コンテナ内部は常に固定
+    const hostPort = linuxEngineSetting.externalPort ?? internalPort;
+
+    // [Linux Fork] ホスト側ポートをデフォルトから変更している場合、
+    // altPort機構に登録してエディタ側の接続先をhostPortへ向ける
+    if (linuxEngineSetting.externalPort != undefined) {
+      this.engineInfoManager.updateAltPort(engineId, linuxEngineSetting.externalPort);
+      log.info(`ENGINE ${engineId}: Using custom external port: ${hostPort}`);
+    }
+
+    // modelsParentPath 解決（既存コード）
+    let modelsParentPath = linuxEngineSetting.modelsParentPath;
     if (!modelsParentPath || modelsParentPath.trim() === "") {
-      // 未設定の場合のみOS標準の場所を解決し、以後再計算しないよう設定に書き込む
       modelsParentPath = path.join(os.homedir(), ".local", "share", "AivisSpeech-Engine");
       this.configManager.set("linuxEngineSettings", {
         ...linuxEngineSetting,
@@ -227,9 +238,7 @@ export class EngineProcessManager {
       });
       log.info(`ENGINE ${engineId}: modelsParentPath was unset. Resolved to default: ${modelsParentPath}`);
     }
-    // [Linux Fork] Dockerがバインドマウント先を自動作成するとroot所有になり、
-    // コンテナ内の非rootユーザーが書き込めずPermissionErrorになるため、
-    // 事前にホストユーザー権限でディレクトリを作成しておく
+
     if (!fs.existsSync(modelsParentPath)) {
       fs.mkdirSync(modelsParentPath, { recursive: true });
     }
@@ -270,11 +279,11 @@ export class EngineProcessManager {
     const dockerArgs = [
       "run", "--rm",
       "--name", containerName,
-      "-p", `${port}:${port}`,
+      "-p", `${hostPort}:${internalPort}`,
       "-v", `${modelsParentPath}:/home/user/.local/share/AivisSpeech-Engine-Dev`,
       "-e", "VV_OUTPUT_LOG_UTF8=1",
       "-e", `VV_HOST=0.0.0.0`,
-      "-e", `VV_PORT=${port}`,
+      "-e", `VV_PORT=${internalPort}`,
       "-e", `VV_CPU_NUM_THREADS=${cpuNumThreads}`,
       "--pull", autoUpdate ? "always" : "never",
     ];
@@ -291,7 +300,7 @@ export class EngineProcessManager {
     const engineCommand = [
       "gosu", "user", "/opt/python/bin/poetry", "run", "python", "./run.py",
       "--host", "0.0.0.0",
-      "--port", String(port),
+      "--port", String(internalPort),
     ];
     if (loadAllModels) {
       engineCommand.push("--load_all_models");
@@ -300,6 +309,13 @@ export class EngineProcessManager {
 
     const engineProcess = spawn("docker", dockerArgs, { env: { ...process.env } });
     container.engineProcess = engineProcess;
+
+    // [Linux Fork] 起動処理中にkillEngine()が呼ばれていた場合、即座に停止する
+    if (container.willQuitEngine) {
+      log.info(`ENGINE ${engineId}: Quit was requested during startup. Stopping immediately.`);
+      spawnSync("docker", ["stop", containerName]);
+      return;
+    }
 
     let isDockerClosedImmediately = false;
     let dockerExitCode: number | null = null;
@@ -336,7 +352,7 @@ export class EngineProcessManager {
           log.error(`ENGINE ${engineId}: Docker container failed to launch.`);
           dialog.showErrorBox(
             "音声合成エンジンの起動に失敗しました",
-            `指定されたポート (${port}番) にてエンジンが起動できませんでした。\n他アプリや別のDockerコンテナが同じポートを使用していないか確認してください。`,
+            `指定されたポート (${hostPort}番) にてエンジンが起動できませんでした。\n他アプリや別のDockerコンテナが同じポートを使用していないか確認してください。`,
           );
           reject(new Error(`Docker container exited immediately with code ${dockerExitCode}`));
         } else {
@@ -471,21 +487,33 @@ export class EngineProcessManager {
     const engineProcessContainer = this.engineProcessContainers[engineId];
     if (!engineProcessContainer) {
       log.error(`No such engineProcessContainer: engineId == ${engineId}`);
-
       return undefined;
     }
+    engineProcessContainer.willQuitEngine = true;
+
+    // [Linux Fork] engineProcessの有無に関わらず、
+    // 起動中かもしれないDockerコンテナを念のため強制削除しておく
+    const removeLinuxDockerContainerIfNeeded = () => {
+      if (process.platform !== "linux") return;
+      const containerName = `aivisspeech-engine-${engineId}`;
+      const result = spawnSync("docker", ["rm", "-f", containerName]);
+      if (result.error) {
+        log.warn(`ENGINE ${engineId}: Failed to remove container (may not exist yet): ${result.error.message}`);
+      }
+    };
 
     const engineProcess = engineProcessContainer.engineProcess;
     if (engineProcess == undefined) {
-      // nop if no process started (already killed or not started yet)
+      // [Linux Fork] docker run がまだ spawn されていないタイミングでの終了要求。
+      // willQuitEngine は既に立てたので runLinuxDockerEngine 側の起動後チェックでも止まるが、
+      // 念のためここでも同名コンテナを削除しておく（docker run 実行直後との競合を防ぐ）
+      removeLinuxDockerContainerIfNeeded();
       log.info(`ENGINE ${engineId}: Process not started`);
-
       return undefined;
     }
 
     const engineNotExited = engineProcess.exitCode == undefined;
     const engineNotKilled = engineProcess.signalCode == undefined;
-
     log.info(
       `ENGINE ${engineId}: last exit code: ${engineProcess.exitCode}, signal: ${engineProcess.signalCode}`,
     );
@@ -493,30 +521,24 @@ export class EngineProcessManager {
     const isAlive = engineNotExited && engineNotKilled;
     if (!isAlive) {
       log.info(`ENGINE ${engineId}: Process already closed`);
-
       return undefined;
     }
 
     const enginePid = engineProcess.pid;
     if (enginePid == undefined) {
-      // エンジン起動済みの場合来ないはず
-      // 万が一の場合はエンジン停止済みとみなす
-      log.error(
-        `ENGINE ${engineId}: Process PID is undefined, assuming closed`,
-      );
+      log.error(`ENGINE ${engineId}: Process PID is undefined, assuming closed`);
       return undefined;
     }
+
     return new Promise<void>((resolve, reject) => {
       log.info(`ENGINE ${engineId}: Killing process (PID=${enginePid})`);
 
-      // エラーダイアログを抑制
-      engineProcessContainer.willQuitEngine = true;
-
-      // プロセス終了時のイベントハンドラ
       engineProcess.once("close", () => {
         log.info(`ENGINE ${engineId}: Process closed`);
         resolve();
       });
+
+      removeLinuxDockerContainerIfNeeded();
 
       treeKill(enginePid, (error) => {
         if (error != undefined) {

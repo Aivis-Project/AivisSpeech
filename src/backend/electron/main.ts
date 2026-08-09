@@ -627,3 +627,15 @@ if (isDevelopment) {
     });
   }
 }
+
+process.on("SIGTERM", () => {
+  log.info("Received SIGTERM");
+  appState.willQuit = true;
+  app.quit();
+});
+
+process.on("SIGINT", () => {
+  log.info("Received SIGINT");
+  appState.willQuit = true;
+  app.quit();
+});

@@ -236,6 +236,8 @@ export const linuxEngineSettingSchema = z.object({
   loadAllModels: z.boolean().default(true),
   // Dockerイメージの自動pullを行うか（true: --pull always, false: --pull never）
   autoUpdate: z.boolean().default(false),
+  // ホスト側のポートを変更したい場合に指定する（コンテナ内部は常に10101で固定）
+  externalPort: z.number().int().min(1).max(65535).optional(),
 });
 export type LinuxEngineSettingType = z.infer<typeof linuxEngineSettingSchema>;
 
