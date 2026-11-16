@@ -286,12 +286,14 @@ for (let i = 0; i < 10; i++) {
 }
 
 const removeAudioItem = async () => {
-  if (activeAudioKey.value == undefined) throw new Error();
+  // AivisSpeech: アクティブなセルがない状態でショートカットを押しても何もしない (例外にすると Sentry に送られる)
+  if (activeAudioKey.value == undefined) return;
   audioCellRefs[activeAudioKey.value].removeCell();
 };
 
 const onCharacterSelectHotkey = async (selectedCharacterIndex: number) => {
-  if (activeAudioKey.value == undefined) throw new Error();
+  // AivisSpeech: アクティブなセルがない状態でショートカットを押しても何もしない
+  if (activeAudioKey.value == undefined) return;
   audioCellRefs[activeAudioKey.value].selectCharacterAt(selectedCharacterIndex);
 };
 
