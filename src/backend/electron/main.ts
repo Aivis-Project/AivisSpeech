@@ -348,7 +348,11 @@ app.on("web-contents-created", (_e, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
     const { protocol } = new URL(url);
     if (protocol.match(/^https?:/) || protocol === "mailto:") {
-      void shell.openExternal(url);
+      // AivisSpeech: 既定のブラウザやメールソフトが関連付けられていない環境では reject されるため、
+      // 未処理の Promise にせずログに残す
+      shell.openExternal(url).catch((error: unknown) => {
+        log.warn(`Failed to open external URL: ${url}`, error);
+      });
     } else {
       log.error(`許可されないリンクです。url: ${url}`);
     }
