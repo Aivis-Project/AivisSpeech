@@ -211,7 +211,9 @@ void app.whenReady().then(() => {
 const vvppEngineDir = path.join(app.getPath("userData"), "vvpp-engines");
 
 if (!fs.existsSync(vvppEngineDir)) {
-  fs.mkdirSync(vvppEngineDir);
+  // AivisSpeech: 二重起動を防ぐ requestSingleInstanceLock() はこれより後で呼ばれるため、
+  // 初回起動時に複数のプロセスが同時に作成すると、後のプロセスが EEXIST で起動できなくなる
+  fs.mkdirSync(vvppEngineDir, { recursive: true });
 }
 
 const onEngineProcessError = (engineInfo: EngineInfo, error: Error) => {
