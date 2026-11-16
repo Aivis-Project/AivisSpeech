@@ -3,12 +3,32 @@ import { showErrorDialog } from "@/components/Dialog/Dialog";
 import { getAppInfos } from "@/domain/appInfo";
 import { LatestProjectType } from "@/domain/project/schema";
 import { DisplayableError } from "@/helpers/errorHelper";
+import path from "@/helpers/path";
+import { generateUniqueFilePath } from "@/sing/fileUtils";
 import { ResultError } from "@/type/result";
 
 export async function promptProjectSaveFilePath(
   context: ActionContext,
 ): Promise<string | undefined> {
-  const defaultPath = `${context.getters.DEFAULT_PROJECT_FILE_BASE_NAME}.aisp`;
+  let defaultPath = `${context.getters.DEFAULT_PROJECT_FILE_BASE_NAME}.aisp`;
+
+  // AivisSpeech: 保存ダイアログを最後に使ったプロジェクトファイルのフォルダで開き、同名のファイルがあれば連番を付ける
+  // テキストから生成したファイル名が以前のプロジェクトと同じになると、新規プロジェクトの保存で以前のプロジェクトを上書きしやすいため
+  // ブラウザ版のプロジェクトファイルのパスは絶対パスではないため、従来どおりファイル名だけを渡す
+  const [latestProjectFilePath] =
+    await context.actions.GET_RECENTLY_USED_PROJECTS();
+  if (
+    latestProjectFilePath != undefined &&
+    path.isAbsolute(latestProjectFilePath)
+  ) {
+    defaultPath = await generateUniqueFilePath(
+      path.join(
+        path.dirname(latestProjectFilePath),
+        context.getters.DEFAULT_PROJECT_FILE_BASE_NAME,
+      ),
+      "aisp",
+    );
+  }
 
   return await window.backend.showSaveFileDialog({
     title: "プロジェクトファイルの保存",
