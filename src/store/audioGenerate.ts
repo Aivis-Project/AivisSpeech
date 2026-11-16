@@ -7,7 +7,7 @@ import {
   SettingStoreState,
 } from "./type";
 import { convertAudioQueryFromEditorToEngine } from "./proxy";
-import { generateTempUniqueId } from "./utility";
+import { extractYomiText, generateTempUniqueId } from "./utility";
 import { useAnalytics } from "@/composables/useAnalytics";
 import { createLogger } from "@/helpers/log";
 const log = createLogger("audioGenerate");
@@ -303,7 +303,11 @@ export async function generateUniqueIdAndQuery(
       state.engineSettings[copiedAudioItem.voice.engineId].outputSamplingRate;
     audioQuery.outputStereo = state.savingSetting.outputStereo;
     // AivisSpeech では音声合成時に AudioQuery.kana に読み上げテキストを指定する必要がある
-    audioQuery.kana = copiedAudioItem.text;
+    // AudioQuery はメモ記法・ルビ記法を除いたテキストから生成されているため、kana にも同じ処理を施したテキストを指定する
+    audioQuery.kana = extractYomiText(copiedAudioItem.text, {
+      enableMemoNotation: state.enableMemoNotation,
+      enableRubyNotation: state.enableRubyNotation,
+    });
   }
 
   const id = await generateTempUniqueId([

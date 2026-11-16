@@ -2740,18 +2740,23 @@ export const audioCommandStore = transformCommandStore(
 
         const { engineId, styleId } = audioItem.voice;
         const text = audioItem.text;
+        // メモ記法・ルビ記法を除いた読み用のテキストからアクセント句と AudioQuery を取得する
+        const yomiText = extractYomiText(text, {
+          enableMemoNotation: state.enableMemoNotation,
+          enableRubyNotation: state.enableRubyNotation,
+        });
 
         try {
           // 現在のテキストで新しいアクセント句を取得
           const newAccentPhrases = await actions.FETCH_ACCENT_PHRASES({
-            text,
+            text: yomiText,
             engineId,
             styleId,
           });
 
           // 新しいアクセント句でAudioQueryを取得
           const newAudioQuery = await actions.FETCH_AUDIO_QUERY({
-            text,
+            text: yomiText,
             engineId,
             styleId,
           });
