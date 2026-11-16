@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/composables/useAnalytics", () => ({
   useAnalytics: () => ({
@@ -6,7 +6,8 @@ vi.mock("@/composables/useAnalytics", () => ({
   }),
 }));
 
-import { unref } from "vue";
+import { createApp, h, unref } from "vue";
+import { Dialog, Quasar } from "quasar";
 import { store } from "@/store";
 import { cloneWithUnwrapProxy } from "@/helpers/cloneWithUnwrapProxy";
 import { resetMockMode, uuid4 } from "@/helpers/random";
@@ -21,10 +22,36 @@ import { useElectronMenuBarData } from "@/backend/electron/renderer/menuBarData"
 
 const initialState = cloneWithUnwrapProxy(store.state);
 
+// ストアのアクションが表示するダイアログを実際に描画するため、Quasar の Dialog プラグインを入れたアプリを用意する
+// (Dialog.create はプラグインのインストール時に代入されるので、これがないとダイアログの表示で例外になる)
+beforeAll(() => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  createApp({ render: () => h("div") })
+    .use(Quasar, { plugins: { Dialog } })
+    .mount(el);
+});
+
 beforeEach(() => {
   store.replaceState(cloneWithUnwrapProxy(initialState));
   resetMockMode();
 });
+
+/**
+ * 表示中のダイアログのタイトルを検証してから「閉じる」を押し、ダイアログが消えるまで待つ。
+ * @param title 表示されているはずのダイアログのタイトル
+ */
+async function closeDialog(title: string): Promise<void> {
+  await vi.waitFor(() => expect(document.body.textContent).toContain(title));
+  const closeButton = [...document.body.querySelectorAll("button")].find(
+    (button) => button.textContent?.includes("閉じる"),
+  );
+  if (closeButton == undefined) throw new Error("閉じるボタンがありません");
+  closeButton.click();
+  await vi.waitFor(() =>
+    expect(document.body.textContent).not.toContain(title),
+  );
+}
 
 describe("Sentryで見つかった状態不整合の回帰テスト", () => {
   test("空セルの voice が古い Engine を指していてもデフォルトスタイルを更新できる", () => {
@@ -121,6 +148,28 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
       "AivisSpeech Engine": ["再起動"],
       "VVPP Engine": ["フォルダを開く", "再起動"],
     });
+  });
+
+  test("話者一覧を読み込めていない状態でテキストを読み込むと、例外にせず案内のダイアログを表示する", async () => {
+    const file = new File(["こんにちは"], "serif.txt", { type: "text/plain" });
+
+    const result = store.dispatch("COMMAND_IMPORT_FROM_FILE", {
+      type: "file",
+      file,
+    });
+    await closeDialog("テキストを読み込めませんでした");
+
+    await expect(result).resolves.toBeUndefined();
+    expect(store.state.audioKeys).toEqual([]);
+  });
+
+  test("話者一覧を読み込めていない状態でテキストを書き出すと、例外にせず案内のダイアログを表示する", async () => {
+    const result = store.dispatch("CONNECT_AND_EXPORT_TEXT", {
+      filePath: "serif.txt",
+    });
+    await closeDialog("テキストを書き出せませんでした");
+
+    await expect(result).resolves.toEqual({ result: "CANCELED", path: "" });
   });
 
   test("Engine manifest が消えているときはモーフィング候補の取得を行わない", async () => {

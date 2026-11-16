@@ -227,8 +227,9 @@ export function useDictionaryEditor(initialSurface = "", initialPronunciation = 
   async function updatePronunciation(pronunciation: string, accentPhraseIndex = 0, changeWord?: boolean): Promise<void> {
     // ユーザーによるソート順で一番先頭にあたるキャラクターの EngineId, StyleId を取得する
     const userOrderedCharacterInfos = store.getters.USER_ORDERED_CHARACTER_INFOS("talk");
+    // 話者一覧を読み込めていない状態 (音声合成エンジンの起動の失敗後など) で、メニューから辞書を開いて編集した場合は何もしない
     if (userOrderedCharacterInfos == undefined)
-      throw new Error("assert USER_ORDERED_CHARACTER_INFOS");
+      return;
     if (store.state.engineIds.length === 0)
       throw new Error("assert engineId.length > 0");
     const characterInfo = userOrderedCharacterInfos[0].metas;
@@ -298,8 +299,9 @@ export function useDictionaryEditor(initialSurface = "", initialPronunciation = 
   async function changeAccentPosition(accentPhraseIndex: number, accent: number): Promise<void> {
     // ユーザーによるソート順で一番先頭にあたるキャラクターの EngineId, StyleId を取得する
     const userOrderedCharacterInfos = store.getters.USER_ORDERED_CHARACTER_INFOS("talk");
+    // 話者一覧を読み込めていない状態 (音声合成エンジンの起動の失敗後など) で、メニューから辞書を開いて編集した場合は何もしない
     if (userOrderedCharacterInfos == undefined)
-      throw new Error("assert USER_ORDERED_CHARACTER_INFOS");
+      return;
     if (store.state.engineIds.length === 0)
       throw new Error("assert engineId.length > 0");
     const characterInfo = userOrderedCharacterInfos[0].metas;

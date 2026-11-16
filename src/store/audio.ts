@@ -1700,9 +1700,23 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
   CONNECT_AND_EXPORT_TEXT: {
     action: createUILockAction(
       async (
-        { state, getters },
+        { state, getters, actions },
         { filePath }: { filePath?: string },
       ): Promise<SaveResultObject> => {
+        // AivisSpeech: 話者一覧を読み込めていない状態 (音声合成エンジンの起動の失敗後など) では話者名を書き出せないため、
+        // 例外にせず、起動の完了を待つか音声合成エンジンを再起動するよう案内する
+        // (書き出し失敗のダイアログは書き込みエラーの文言になるので、ここで案内してキャンセル扱いで返す)
+        const userOrderedCharacterInfos =
+          getters.USER_ORDERED_CHARACTER_INFOS("talk");
+        if (!userOrderedCharacterInfos) {
+          await actions.SHOW_ALERT_DIALOG({
+            title: "テキストを書き出せませんでした",
+            message:
+              "音声合成エンジンの起動が完了していないか、起動に失敗しています。起動中の場合は、起動が完了してからもう一度お試しください。起動に失敗している場合は、音声合成エンジンの再起動をお試しください。",
+          });
+          return { result: "CANCELED", path: "" };
+        }
+
         const defaultFileName = `${getters.DEFAULT_PROJECT_FILE_BASE_NAME}.txt`;
         if (state.savingSetting.fixedExportEnabled) {
           filePath = path.join(
@@ -1727,11 +1741,6 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         }
 
         const characters = new Map<string, string>();
-
-        const userOrderedCharacterInfos =
-          getters.USER_ORDERED_CHARACTER_INFOS("talk");
-        if (!userOrderedCharacterInfos)
-          throw new Error("USER_ORDERED_CHARACTER_INFOS == undefined");
 
         for (const characterInfo of userOrderedCharacterInfos) {
           const speakerName = characterInfo.metas.speakerName;
@@ -3042,6 +3051,21 @@ export const audioCommandStore = transformCommandStore(
        */
       action: createUILockAction(
         async ({ state, mutations, actions, getters }, payload) => {
+          // AivisSpeech: 音声合成エンジンの起動に失敗した場合や、起動後の話者一覧の読み込みが完了しなかった場合は、
+          // UI のロックが解除されたまま話者一覧が空になる。メニューバーは起動中の画面に覆われないため、この状態でも
+          // メニューから呼ばれる。アプリの起動直後、UI がロックされる前にはショートカットキーからも呼ばれる
+          // 例外にせず、起動の完了を待つか音声合成エンジンを再起動するよう案内する
+          const userOrderedCharacterInfos =
+            getters.USER_ORDERED_CHARACTER_INFOS("talk");
+          if (!userOrderedCharacterInfos) {
+            await actions.SHOW_ALERT_DIALOG({
+              title: "テキストを読み込めませんでした",
+              message:
+                "音声合成エンジンの起動が完了していないか、起動に失敗しています。起動中の場合は、起動が完了してからもう一度お試しください。起動に失敗している場合は、音声合成エンジンの再起動をお試しください。",
+            });
+            return;
+          }
+
           let filePath: undefined | string;
           if (payload.type == "dialog") {
             filePath = await window.backend.showOpenFileDialog({
@@ -3076,10 +3100,6 @@ export const audioCommandStore = transformCommandStore(
             baseAudioItem = state.audioItems[state._activeAudioKey];
           }
 
-          const userOrderedCharacterInfos =
-            getters.USER_ORDERED_CHARACTER_INFOS("talk");
-          if (!userOrderedCharacterInfos)
-            throw new Error("USER_ORDERED_CHARACTER_INFOS == undefined");
           for (const { text, voice } of parseTextFile(
             body,
             state.defaultStyleIds,

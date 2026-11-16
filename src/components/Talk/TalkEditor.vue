@@ -384,6 +384,10 @@ const activeAudioKey = computed<AudioKey | undefined>(
   () => store.getters.ACTIVE_AUDIO_KEY,
 );
 const addAudioItem = async () => {
+  // AivisSpeech: 話者一覧を読み込めていない状態ではセルを作れないため何もしない
+  // アプリの起動直後で UI がロックされる前や、音声合成エンジンの起動の失敗後に、ショートカットキーからここに到達する
+  if (store.getters.USER_ORDERED_CHARACTER_INFOS("talk") == undefined) return;
+
   const prevAudioKey = activeAudioKey.value;
   let voice: Voice | undefined = undefined;
   let presetKey: PresetKey | undefined = undefined;
