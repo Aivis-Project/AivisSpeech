@@ -369,6 +369,19 @@ app.on("web-contents-created", (_e, contents) => {
   });
 });
 
+// AivisSpeech: 終了前の後片付け (エンジンの停止・設定ファイルの保存) を一度試みたかどうか
+// 後片付けが失敗しても終了を再試行するため、再試行時の before-quit では後片付けをやり直さずにそのまま終了する
+let isQuitCleanupAttempted = false;
+
+// AivisSpeech: 終了時にエンジンの停止とエンジン終了後処理の完了を待つ最大時間 (ミリ秒)
+// エンジンの停止はエンジンプロセスの close イベントで待つが、close イベントは標準出力と標準エラー出力のパイプがすべて閉じるまで発生しない
+// エンジンが起動したプロセスが親を失ったままパイプを保持して残ると、エンジン本体が終了していても待機が永久に終わらないため上限を設ける
+// エンジンフォルダの削除・移動のリトライ (最大 5 回・1 秒間隔) が収まる長さにしている
+const QUIT_ENGINE_CLEANUP_TIMEOUT_MS = 30 * 1000;
+
+// AivisSpeech: 後片付けの後に終了を再試行してから、強制終了するまでの待機時間 (ミリ秒)
+const QUIT_FORCE_EXIT_DELAY_MS = 10 * 1000;
+
 // Called before window closing
 app.on("before-quit", async (event) => {
   if (!appState.willQuit) {
@@ -376,6 +389,11 @@ app.on("before-quit", async (event) => {
     ipcMainSendProxy.CHECK_EDITED_AND_NOT_SAVE(windowManager.getWindow(), {
       closeOrReload: "close",
     });
+    return;
+  }
+
+  if (isQuitCleanupAttempted) {
+    log.info("Quit cleanup already attempted. Quitting app");
     return;
   }
 
@@ -401,19 +419,54 @@ app.on("before-quit", async (event) => {
   log.info("Interrupt app quit");
   event.preventDefault();
 
-  if (engineCleanupResult !== "alreadyCompleted") {
-    log.info("Waiting for post engine kill process");
-    await engineCleanupResult;
+  // AivisSpeech: 後片付けが失敗したり終わらなかったりしても、必ずアプリを終了させる
+  // 終了しないと、ウィンドウが閉じた後も Electron のプロセスが残り続け、多重起動防止によって再起動もできなくなる
+  let isQuitCleanupFailed = false;
+  try {
+    if (engineCleanupResult !== "alreadyCompleted") {
+      log.info("Waiting for post engine kill process");
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(
+            new Error(
+              `Post engine kill process did not finish within ${QUIT_ENGINE_CLEANUP_TIMEOUT_MS} ms`,
+            ),
+          );
+        }, QUIT_ENGINE_CLEANUP_TIMEOUT_MS);
+      });
+      try {
+        await Promise.race([engineCleanupResult, timeoutPromise]);
+      } catch (error) {
+        isQuitCleanupFailed = true;
+        log.error("Failed to complete post engine kill process:", error);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+    if (configSavedResult !== "alreadySaved") {
+      log.info("Waiting for config save");
+      await configSavedResult;
+    }
+  } catch (error) {
+    isQuitCleanupFailed = true;
+    log.error("Failed to save config before app quit:", error);
+  } finally {
+    isQuitCleanupAttempted = true;
+    if (isQuitCleanupFailed) {
+      // 後片付けが完了しなかった場合は、残った処理に左右されずに終了させるため、before-quit を通さずに強制終了する
+      log.warn("Quit cleanup did not complete. Forcing app exit");
+      app.exit(0);
+    } else {
+      // アプリケーションの終了を再試行し、それでも終了できない場合は一定時間後に強制終了する
+      log.info("Attempting to quit app again");
+      app.quit();
+      setTimeout(() => {
+        log.warn("App did not quit after cleanup. Forcing app exit");
+        app.exit(0);
+      }, QUIT_FORCE_EXIT_DELAY_MS).unref();
+    }
   }
-  if (configSavedResult !== "alreadySaved") {
-    log.info("Waiting for config save");
-    await configSavedResult;
-  }
-
-  // アプリケーションの終了を再試行する
-  log.info("Attempting to quit app again");
-  app.quit();
-  return;
 });
 
 app.once("will-finish-launching", () => {
