@@ -808,7 +808,13 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
           ? state.audioKeys.indexOf(prevAudioKey) + 1
           : state.audioKeys.length;
       const audioKeys = audioKeyItemPairs.map((pair) => pair.audioKey);
-      state.audioKeys.splice(index, 0, ...audioKeys);
+      // AivisSpeech: splice() に展開して渡すと、行数の多いテキストを読み込んだときに
+      // 関数の引数の数の上限を超えて RangeError (Maximum call stack size exceeded) になるため、配列を組み直す
+      state.audioKeys = [
+        ...state.audioKeys.slice(0, index),
+        ...audioKeys,
+        ...state.audioKeys.slice(index),
+      ];
       for (const { audioKey, audioItem } of audioKeyItemPairs) {
         state.audioItems[audioKey] = audioItem;
         state.audioStates[audioKey] = {

@@ -9,6 +9,7 @@ vi.mock("@/composables/useAnalytics", () => ({
 import { createApp, h, unref } from "vue";
 import { Dialog, Quasar } from "quasar";
 import { store } from "@/store";
+import { audioStore } from "@/store/audio";
 import { cloneWithUnwrapProxy } from "@/helpers/cloneWithUnwrapProxy";
 import { resetMockMode, uuid4 } from "@/helpers/random";
 import {
@@ -170,6 +171,37 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
     await closeDialog("テキストを書き出せませんでした");
 
     await expect(result).resolves.toEqual({ result: "CANCELED", path: "" });
+  });
+
+  test("行数の多いテキストを読み込んでもセルを挿入できる", () => {
+    const voice = {
+      engineId: EngineId("engine"),
+      speakerId: SpeakerId("speaker"),
+      styleId: StyleId(0),
+    };
+    const existingAudioKeys = [AudioKey(uuid4()), AudioKey(uuid4())];
+    // テキストの読み込み (COMMAND_IMPORT_FROM_FILE) と同じく、immer の下書き相当の素の state に適用する
+    // (Vue のリアクティブな state に十数万件を入れるとテストが数分かかるため)
+    const state = {
+      ...cloneWithUnwrapProxy(initialState),
+      audioKeys: existingAudioKeys,
+    };
+    // 関数の引数として展開すると RangeError になる件数 (Node 22 では 12 万件前後が上限)
+    const audioItem = { text: "こんにちは", voice };
+    const audioKeyItemPairs = Array.from({ length: 130000 }, (_, index) => ({
+      audioKey: AudioKey(`00000000-0000-0000-0000-${index.toString().padStart(12, "0")}`),
+      audioItem,
+    }));
+
+    audioStore.mutations.INSERT_AUDIO_ITEMS(state, {
+      audioKeyItemPairs,
+      prevAudioKey: existingAudioKeys[0],
+    });
+
+    expect(state.audioKeys).toHaveLength(130002);
+    expect(state.audioKeys[0]).toBe(existingAudioKeys[0]);
+    expect(state.audioKeys[1]).toBe(audioKeyItemPairs[0].audioKey);
+    expect(state.audioKeys[130001]).toBe(existingAudioKeys[1]);
   });
 
   test("Engine manifest が消えているときはモーフィング候補の取得を行わない", async () => {
