@@ -11,13 +11,14 @@ const MAX_HTTP_STATUS_DEPTH = 50;
 const LOCAL_ENGINE_ENDPOINT_PATTERN =
   /https?:\/\/(?:\[REDACTED_IP\]|(?:127\.0\.0\.1|localhost|\[[^\]]+\]|[0-9.]+)):\d+\/(?:speaker_info|engine_manifest|aivm_models)\b/i;
 const LOCAL_ENGINE_ERROR_ENDPOINT_PATTERN =
-  /https?:\/\/(?:\[REDACTED_IP\]|(?:127\.0\.0\.1|localhost|\[[^\]]+\]|[0-9.]+)):\d+\/(?:version|engine_manifest|aivm_models|speaker_info|is_initialized_speaker|initialize_speaker|audio_query|synthesis)\b/i;
+  /https?:\/\/(?:\[REDACTED_IP\]|(?:127\.0\.0\.1|localhost|\[[^\]]+\]|[0-9.]+)):\d+\/(?:version|engine_manifest|aivm_models|speaker_info|is_initialized_speaker|initialize_speaker|audio_query|mora_data|synthesis)\b/i;
 const INITIALIZE_SPEAKER_ENDPOINT_PATTERN =
   /https?:\/\/(?:\[REDACTED_IP\]|(?:127\.0\.0\.1|localhost|\[[^\]]+\]|[0-9.]+)):\d+\/initialize_speaker\b/i;
 
 const DROP_ERROR_PATTERNS: readonly RegExp[] = [
   /(?=[\s\S]*ZodError)(?=[\s\S]*"received":\s*"nan")(?=[\s\S]*"splitterPosition")(?=[\s\S]*"audioInfoPaneWidth")/i,
-  /EPERM: operation not permitted, rename '.*[\\/]AivisSpeech[\\/]config\.json-[0-9a-f-]+\.tmp' -> '.*[\\/]AivisSpeech[\\/]config\.json'/i,
+  /(?:EPERM: operation not permitted|ENOENT: no such file or directory), rename '.*[\\/]AivisSpeech[\\/]config\.json-[0-9a-f-]+\.tmp' -> '.*[\\/]AivisSpeech[\\/]config\.json'/i,
+  /EPERM: operation not permitted, open '.*[\\/]AivisSpeech[\\/]config\.json-[0-9a-f-]+\.tmp'/i,
   /ENOSPC: no space left on device/i,
   /EPIPE: broken pipe, write/i,
   /spawn UNKNOWN/i,
@@ -33,6 +34,7 @@ const DROP_ERROR_PATTERNS: readonly RegExp[] = [
   /AudioContext\.setSinkId\(\): failed: the device .+ is not found/i,
   /'GPU' process exited with '(?:crashed|abnormal-exit)'/i,
   /'Utility' process exited with 'abnormal-exit'/i,
+  /'renderer' process exited with 'launch-failed'/i,
   /ERR_FAILED \(-2\) loading 'app:\/\/\.\/index\.html/i,
   /Fatal Error: EXCEPTION_BREAKPOINT/i,
   /Fatal Error: Simulated Exception/i,

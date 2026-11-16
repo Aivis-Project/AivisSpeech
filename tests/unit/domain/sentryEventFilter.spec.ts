@@ -58,6 +58,17 @@ describe("filterSentryErrorEvent", () => {
         "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json-609e131c-2f5c-47e7-906e-de14d69049b4.tmp' -> " +
         "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json'",
     ),
+    generateExceptionEvent(
+      "Error",
+      "ENOENT: no such file or directory, rename " +
+        "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json-4cab591c-4090-4994-96cb-d57c06968bae.tmp' -> " +
+        "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json'",
+    ),
+    generateExceptionEvent(
+      "Error",
+      "EPERM: operation not permitted, open " +
+        "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json-1e66c5f2-7266-4798-893b-42c3e4f0ac6b.tmp'",
+    ),
     generateExceptionEvent("Error", "ENOSPC: no space left on device, write"),
     generateExceptionEvent("Error", "EPIPE: broken pipe, write"),
     generateExceptionEvent("Error", "spawn UNKNOWN"),
@@ -98,6 +109,13 @@ describe("filterSentryErrorEvent", () => {
       url: "http://127.0.0.1:10101/synthesis?speaker=1431611904&enable_interrogative_upspeak=false",
     }),
     generateBreadcrumbEvent(
+      "FetchError",
+      "The request failed and the interceptors did not return an alternative response",
+      {
+        url: "http://127.0.0.1:10101/mora_data?speaker=1878365376",
+      },
+    ),
+    generateBreadcrumbEvent(
       "ResponseError",
       "Response returned an error code",
       {
@@ -124,6 +142,11 @@ describe("filterSentryErrorEvent", () => {
     generateExceptionEvent("Error", "crash_reporter::DumpWithoutCrashing"),
     generateExceptionEvent("Error", "'GPU' process exited with 'abnormal-exit'"),
     generateExceptionEvent("Error", "'Utility' process exited with 'abnormal-exit'"),
+    // 子プロセスの監視が送るイベントは例外ではなくメッセージになる
+    {
+      level: "fatal",
+      message: "'renderer' process exited with 'launch-failed'",
+    } satisfies Event,
     generateExceptionEvent(
       "Error",
       "Fatal Error: SIGSEGV / SEGV_MAPERR / 0x58c6261c1a69\n" +
@@ -216,6 +239,13 @@ describe("filterSentryErrorEvent", () => {
     generateExceptionEvent(
       "Error",
       "話者の変更に失敗しました：\n26c059c8-7267-4b20-84f6-d163cc04c1d2：\nResponseError: Response returned an error code",
+    ),
+    // EXDEV はコピーで上書きする代替処理があるので、それでも届いた場合は調査対象として残す
+    generateExceptionEvent(
+      "Error",
+      "EXDEV: cross-device link not permitted, rename " +
+        "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json-5c16a1dd-e56f-4ab1-bbc0-84e812b0343d.tmp' -> " +
+        "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json'",
     ),
   ])("本体側の修正余地があるエラーを残す", (event) => {
     expect(filterSentryErrorEvent(event)).toBe(event);
