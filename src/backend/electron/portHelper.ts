@@ -162,7 +162,15 @@ export async function getProcessNameFromPid(
       args: ["-p", pid.toString(), "-o", "comm="],
     };
 
-  const stdout = execFileSync(exec.cmd, exec.args, { shell: true }).toString();
+  // AivisSpeech: プロセス名はログに出すためだけに取得しているので、tasklist などが
+  // アクセス拒否で失敗しても例外にしない (例外にすると Engine の起動とウインドウの作成が止まる)
+  let stdout: string;
+  try {
+    stdout = execFileSync(exec.cmd, exec.args, { shell: true }).toString();
+  } catch (error) {
+    portWarn(hostInfo.port, `Failed to get process name from pid=${pid}: ${String(error)}`);
+    return undefined;
+  }
 
   /*
    * ex) stdout:
