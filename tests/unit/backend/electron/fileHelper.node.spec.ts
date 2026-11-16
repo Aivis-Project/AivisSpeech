@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
-import { beforeAll, afterAll, describe, expect, test } from "vitest";
+import { beforeAll, afterAll, describe, expect, test, vi } from "vitest";
 import { writeFileSafely } from "@/backend/electron/fileHelper";
 import { uuid4 } from "@/helpers/random";
 
@@ -35,6 +35,28 @@ describe("writeFileSafely", () => {
     const nonExistentDir = path.join(tmpDir, uuid4(), "not-exist");
     const filePath = path.join(nonExistentDir, "test.txt");
     expect(() => writeFileSafely(filePath, "data")).toThrow();
+  });
+
+  test("rename が EXDEV で失敗する環境でもコピーで上書きし、tmp ファイルを残さない", async () => {
+    const dirPath = path.join(tmpDir, uuid4());
+    fs.mkdirSync(dirPath);
+    const filePath = path.join(dirPath, "config.json");
+    fs.writeFileSync(filePath, "old content");
+    // 同じフォルダ内の rename が EXDEV になる環境はテストで用意できないため、renameSync だけを差し替える
+    const exdevError = Object.assign(
+      new Error("EXDEV: cross-device link not permitted, rename"),
+      { code: "EXDEV" },
+    );
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation(() => {
+      throw exdevError;
+    });
+    try {
+      writeFileSafely(filePath, "new content");
+    } finally {
+      renameSpy.mockRestore();
+    }
+    expect(fs.readFileSync(filePath, "utf-8")).toBe("new content");
+    expect(fs.readdirSync(dirPath)).toEqual(["config.json"]);
   });
 
   test("指定したパスにディレクトリが存在するとエラー", async () => {
