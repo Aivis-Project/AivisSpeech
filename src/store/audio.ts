@@ -1925,7 +1925,14 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
 
         mutations.SET_NOW_PLAYING_CONTINUOUSLY({ nowPlaying: true });
 
-        await player.playUntilComplete();
+        try {
+          await player.playUntilComplete();
+        } catch (error) {
+          // AivisSpeech: 音声の生成や再生に失敗した場合は、連続再生中の状態だけを解除して呼び出し元に例外を返す
+          // (失敗した行が分かるように、アクティブな行は元に戻さない)
+          mutations.SET_NOW_PLAYING_CONTINUOUSLY({ nowPlaying: false });
+          throw error;
+        }
 
         mutations.SET_ACTIVE_AUDIO_KEY({ audioKey: currentAudioKey });
         mutations.SET_AUDIO_PLAY_START_POINT({

@@ -27,7 +27,10 @@ export class ContinuousPlayer extends EventTarget {
 
   private finished = false;
   private resolve!: () => void;
+  private reject!: (error: unknown) => void;
   private promise: Promise<void>;
+  // AivisSpeech: 再生中に後続の生成が失敗した場合、再生中の音声を最後まで流してから通知するために保持する
+  private generationFailure?: { error: unknown };
 
   constructor(
     private generationQueue: AudioKey[],
@@ -39,7 +42,21 @@ export class ContinuousPlayer extends EventTarget {
       this.generating = e.audioKey;
     });
     this.addEventListener("generatestart", async (e) => {
-      const audioBlob = await generateAudio({ audioKey: e.audioKey });
+      // AivisSpeech: 生成の失敗を未処理の Promise にすると playUntilComplete() が解決せず、
+      // 連続再生の UI ロックが解除されなくなるため、その音声を再生する番で呼び出し元に通知する
+      let audioBlob: Blob;
+      try {
+        audioBlob = await generateAudio({ audioKey: e.audioKey });
+      } catch (error) {
+        delete this.generating;
+        if (this.playing) {
+          this.generationFailure = { error };
+        } else {
+          this.dispatchEvent(new WaitEndEvent(e.audioKey));
+          this.fail(error);
+        }
+        return;
+      }
       this.dispatchEvent(new GenerateEndEvent(e.audioKey, audioBlob));
     });
     this.addEventListener("generateend", (e) => {
@@ -63,10 +80,18 @@ export class ContinuousPlayer extends EventTarget {
       this.playing = { audioKey: e.audioKey, audioBlob: e.audioBlob };
     });
     this.addEventListener("playstart", async (e) => {
-      const isEnded = await playAudioBlob({
-        audioBlob: e.audioBlob,
-        audioKey: e.audioKey,
-      });
+      let isEnded: boolean;
+      try {
+        isEnded = await playAudioBlob({
+          audioBlob: e.audioBlob,
+          audioKey: e.audioKey,
+        });
+      } catch (error) {
+        // AivisSpeech: 生成と同じく、再生の失敗も未処理の Promise にせず呼び出し元に通知する
+        delete this.playing;
+        this.fail(error);
+        return;
+      }
       this.dispatchEvent(new PlayEndEvent(e.audioKey, !isEnded));
     });
     this.addEventListener("playend", (e) => {
@@ -81,13 +106,16 @@ export class ContinuousPlayer extends EventTarget {
         this.dispatchEvent(new PlayStartEvent(next.audioKey, next.audioBlob));
       } else if (this.generating) {
         this.dispatchEvent(new WaitStartEvent(this.generating));
+      } else if (this.generationFailure) {
+        this.fail(this.generationFailure.error);
       } else {
         this.finish();
       }
     });
 
-    this.promise = new Promise((resolve) => {
+    this.promise = new Promise((resolve, reject) => {
       this.resolve = resolve;
+      this.reject = reject;
     });
   }
 
@@ -96,9 +124,16 @@ export class ContinuousPlayer extends EventTarget {
     this.resolve();
   }
 
+  private fail(error: unknown) {
+    if (this.finished) return;
+    this.finished = true;
+    this.reject(error);
+  }
+
   /**
    * 音声の生成・再生を開始する。
    * すべての音声の再生が完了するか、途中で停止されるとresolveする。
+   * 音声の生成か再生に失敗すると、その音声を再生する番でrejectする。
    */
   async playUntilComplete() {
     const next = this.generationQueue.shift();
