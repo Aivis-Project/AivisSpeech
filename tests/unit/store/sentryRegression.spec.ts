@@ -6,10 +6,18 @@ vi.mock("@/composables/useAnalytics", () => ({
   }),
 }));
 
+import { unref } from "vue";
 import { store } from "@/store";
 import { cloneWithUnwrapProxy } from "@/helpers/cloneWithUnwrapProxy";
 import { resetMockMode, uuid4 } from "@/helpers/random";
-import { AudioKey, EngineId, SpeakerId, StyleId } from "@/type/preload";
+import {
+  AudioKey,
+  EngineId,
+  EngineInfo,
+  SpeakerId,
+  StyleId,
+} from "@/type/preload";
+import { useElectronMenuBarData } from "@/backend/electron/renderer/menuBarData";
 
 const initialState = cloneWithUnwrapProxy(store.state);
 
@@ -61,6 +69,57 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
       engineId: newEngineId,
       speakerId,
       styleId: defaultStyleId,
+    });
+  });
+
+  test("フォルダのない同梱の AivisSpeech Engine には「フォルダを開く」を表示しない", () => {
+    // 同梱の AivisSpeech Engine は .env.production に path がないため undefined になる
+    const defaultEngineInfo: EngineInfo = {
+      uuid: EngineId("1b4a5014-d9fd-11ee-b97d-83c170a68ed3"),
+      protocol: "http:",
+      hostname: "127.0.0.1",
+      defaultPort: "10101",
+      pathname: "",
+      name: "AivisSpeech Engine",
+      executionEnabled: true,
+      executionFilePath: "run.exe",
+      executionArgs: [],
+      type: "path",
+      isDefault: true,
+    };
+    const vvppEngineInfo: EngineInfo = {
+      ...defaultEngineInfo,
+      uuid: EngineId("e7e1f4c2-0d6e-4d2a-9b0b-3c1b2f6a9d01"),
+      defaultPort: "10102",
+      name: "VVPP Engine",
+      path: "/vvpp-engines/vvpp-engine",
+      type: "vvpp",
+      isDefault: false,
+    };
+    store.replaceState({
+      ...cloneWithUnwrapProxy(initialState),
+      engineIds: [defaultEngineInfo.uuid, vvppEngineInfo.uuid],
+      engineInfos: {
+        [defaultEngineInfo.uuid]: defaultEngineInfo,
+        [vvppEngineInfo.uuid]: vvppEngineInfo,
+      },
+    });
+
+    const engineMenu = unref(unref(useElectronMenuBarData(store)).engine);
+    const subMenuLabels = Object.fromEntries(
+      (engineMenu?.singleEngine ?? []).map((item): [string, string[]] => [
+        item.type === "root" ? (item.label ?? "") : "",
+        item.type === "root"
+          ? item.subMenu.map((subItem) =>
+            subItem.type === "button" ? (subItem.label ?? "") : "",
+          )
+          : [],
+      ]),
+    );
+
+    expect(subMenuLabels).toEqual({
+      "AivisSpeech Engine": ["再起動"],
+      "VVPP Engine": ["フォルダを開く", "再起動"],
     });
   });
 
