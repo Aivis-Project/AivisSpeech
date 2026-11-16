@@ -86,7 +86,7 @@ jobs:
             app_asar_dir: prepackage/AivisSpeech.app/Contents/Resources
             installer_artifact_name: macos-arm64-dmg
             macos_artifact_name: "AivisSpeech-macOS-arm64-${version}.${ext}"
-            os: macos-14
+            os: macos-15
           # Linux x64
           - artifact_name: linux-x64-prepackage
             artifact_path: dist_electron/linux-unpacked
@@ -517,7 +517,7 @@ jobs:
           - artifact_name: macos-x64-prepackage
             os: macos-15-intel
           - artifact_name: macos-arm64-prepackage
-            os: macos-14
+            os: macos-15
 
     runs-on: ${{ matrix.os }}
     steps:
