@@ -1,0 +1,98 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { Quasar } from "quasar";
+import ModelManageDialog from "@/components/Dialog/ModelManageDialog.vue";
+import { AivmInfo } from "@/openapi";
+
+// 音声合成モデルの作者が AIVMX ファイルのマニフェストに書いた説明文
+// URL・改行・記号に加えて、HTML として解釈されるとスクリプトが実行されるタグを含めている
+const description =
+  "検証用の説明文です。\n" +
+  "詳しくは https://aivis-project.com/ をご覧ください&よろしく\n" +
+  "<img src=x onerror=\"document.body.dataset.xss='executed'\">";
+
+const aivmInfo = {
+  isLoaded: false,
+  isUpdateAvailable: false,
+  isPrivateModel: true,
+  isDefaultModel: false,
+  latestVersion: "1.0.0",
+  filePath: "",
+  fileSize: 0,
+  speakers: [],
+  manifest: {
+    manifestVersion: "1.0",
+    name: "検証用モデル",
+    description,
+    creators: [],
+    modelArchitecture: "Style-Bert-VITS2 (JP-Extra)",
+    modelFormat: "ONNX",
+    uuid: "00000000-0000-4000-8000-00000000c0de",
+    version: "1.0.0",
+    speakers: [
+      {
+        name: "検証用モデル",
+        icon: "",
+        supportedLanguages: ["ja"],
+        uuid: "00000000-0000-4000-8000-00000000c0df",
+        localId: 0,
+        styles: [{ name: "ノーマル", icon: null, localId: 0, voiceSamples: [] }],
+      },
+    ],
+  },
+} as unknown as AivmInfo;
+
+// ダイアログが音声合成エンジンからインストール済みモデルの一覧を取得する経路だけを差し替える
+vi.mock("@/store", () => ({
+  useStore: () => ({
+    getters: { DEFAULT_ENGINE_ID: "engine" },
+    actions: {
+      INSTANTIATE_ENGINE_CONNECTOR: async () => ({
+        invoke: (name: string) => async () => {
+          if (name !== "getInstalledAivmInfos") {
+            throw new Error(`unexpected API call: ${name}`);
+          }
+          return { [aivmInfo.manifest.uuid]: aivmInfo };
+        },
+      }),
+    },
+  }),
+}));
+vi.mock("@/components/Dialog/Dialog", () => ({
+  showLoadingScreen: vi.fn(),
+  hideAllLoadingScreen: vi.fn(),
+}));
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  delete document.body.dataset.xss;
+});
+
+describe("ModelManageDialog.vue", () => {
+  test("説明文に含まれる HTML タグを実行せず、書かれたとおりの文字列として表示する", async () => {
+    const wrapper = mount(ModelManageDialog, {
+      global: { plugins: [Quasar] },
+      props: { dialogOpened: false },
+      attachTo: document.body,
+    });
+    await wrapper.setProps({ dialogOpened: true });
+    await flushPromises();
+
+    // URL だけがリンクになり、外部ブラウザで開くための target が付く
+    const link = document.body.querySelector<HTMLAnchorElement>(
+      'a[href="https://aivis-project.com/"]',
+    );
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toBe("https://aivis-project.com/");
+    expect(link?.getAttribute("target")).toBe("_blank");
+
+    // 改行と記号を含む説明文全体が、そのままの文字列として表示される
+    expect(link?.parentElement?.textContent).toBe(description);
+
+    // タグは要素として生成されず、イベントハンドラも実行されない
+    expect(document.body.querySelector('img[src="x"]')).toBeNull();
+    expect(document.body.dataset.xss).toBeUndefined();
+
+    wrapper.unmount();
+  });
+});

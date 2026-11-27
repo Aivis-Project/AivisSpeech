@@ -68,9 +68,6 @@ importers:
       kuromoji:
         specifier: github:VOICEVOX/kuromoji.js#0.0.1
         version: https://codeload.github.com/VOICEVOX/kuromoji.js/tar.gz/0e8d670cd3df64217d0502d3bb71f431531ff353
-      linkify-html:
-        specifier: 4.2.0
-        version: 4.2.0(linkifyjs@4.3.2)
       linkifyjs:
         specifier: 4.3.2
         version: 4.3.2
@@ -4422,11 +4419,6 @@ packages:
 
   lie@3.3.0:
     resolution: {integrity: sha512-UaiMJzeWRlEujzAuw5LokY1L5ecNQYZKfmyZ9L7wDHb/p5etKaxXhohBcrw0EYby+G/NA52vRSN4N39dxHAIwQ==}
-
-  linkify-html@4.2.0:
-    resolution: {integrity: sha512-bVXuLiWmGwvlH95hq6q9DFGqTsQeFSGw/nHmvvjGMZv9T3GqkxuW2d2SOgk/a4DV2ajeS4c37EqlF16cjOj7GA==}
-    peerDependencies:
-      linkifyjs: ^4.0.0
 
   linkify-it@5.0.0:
     resolution: {integrity: sha512-5aHCbzQRADcdP+ATqnDuhhJ/MRIqDkZX5pyjFHRRysS8vZ5AbqGEoFIb6pYHPZ+L/OC2Lc+xT8uHVVR5CAK/wQ==}
@@ -11168,10 +11160,6 @@ snapshots:
   lie@3.3.0:
     dependencies:
       immediate: 3.0.6
-
-  linkify-html@4.2.0(linkifyjs@4.3.2):
-    dependencies:
-      linkifyjs: 4.3.2
 
   linkify-it@5.0.0:
     dependencies:

@@ -158,8 +158,9 @@
                     <span v-if="activeAivmInfo.manifest.description === ''">
                       （この音声合成モデルの説明は提供されていません）
                     </span>
-                    <!-- eslint-disable-next-line vue/no-v-html -->
-                    <span v-else v-html="linkify(activeAivmInfo.manifest.description)"></span>
+                    <!-- 説明文は音声合成モデルの作者が自由に書ける値のため、HTML として解釈せず文字列として表示する -->
+                    <!-- white-space: pre-wrap の中にあるため、タグの間に空白や改行を入れないよう1行で書いている -->
+                    <span v-else><template v-for="(segment, segmentIndex) in descriptionSegments" :key="segmentIndex"><a v-if="segment.href !== null" :href="segment.href" target="_blank">{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></span>
                   </div>
                   <div class="q-mt-md" style="margin-bottom: 12px; font-size: 17px; font-weight: bold;">ボイスサンプル</div>
                   <div class="row" style="gap: 12px;">
@@ -274,7 +275,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from "vue";
-import linkifyHtml from "linkify-html";
+import { find as findLinks } from "linkifyjs";
 
 import {
   hideAllLoadingScreen,
@@ -656,16 +657,25 @@ onUnmounted(() => {
   });
 });
 
-// URL をリンク化する関数
-const linkify = (text: string | undefined): string => {
-  if (!text) return "";
-  const result = linkifyHtml(text, {
-    defaultProtocol: "https",
-    target: "_blank",
-  });
-
-  return result;
-};
+// アクティブな音声合成モデルの説明文を、URL・メールアドレスとそれ以外の文字列に分割したもの
+// 説明文を HTML として描画すると、AIVMX ファイルに埋め込まれたタグやイベントハンドラが実行されてしまうため、
+// URL の位置だけを linkifyjs で検出し、テンプレート側で文字列とリンクを組み立てる
+const descriptionSegments = computed((): { text: string; href: string | null }[] => {
+  const description = activeAivmInfo.value?.manifest.description ?? "";
+  const segments: { text: string; href: string | null }[] = [];
+  let lastIndex = 0;
+  for (const link of findLinks(description, { defaultProtocol: "https" })) {
+    if (link.start > lastIndex) {
+      segments.push({ text: description.slice(lastIndex, link.start), href: null });
+    }
+    segments.push({ text: link.value, href: link.href });
+    lastIndex = link.end;
+  }
+  if (lastIndex < description.length) {
+    segments.push({ text: description.slice(lastIndex), href: null });
+  }
+  return segments;
+});
 
 // モデル UUID をクリップボードにコピーする
 const copyModelUuid = async () => {
