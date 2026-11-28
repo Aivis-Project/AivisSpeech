@@ -339,7 +339,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
-          generate_release_notes: true
+          generate_release_notes: ${{ (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.prerelease == 'false') }}
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             ${{ matrix.compressed_artifact_name }}-${{ env.AIVISSPEECH_EDITOR_VERSION }}.zip
@@ -460,7 +460,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
-          generate_release_notes: true
+          generate_release_notes: ${{ (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.prerelease == 'false') }}
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             dist_electron/*.7z.*
@@ -479,7 +479,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
-          generate_release_notes: true
+          generate_release_notes: ${{ (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.prerelease == 'false') }}
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             dist_electron/*.dmg
@@ -499,7 +499,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
-          generate_release_notes: true
+          generate_release_notes: ${{ (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.prerelease == 'false') }}
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             dist_electron/nsis-web/out/*.7z.*
@@ -586,3 +586,67 @@ jobs:
         run: |
           git tag -f ${{ github.event.release.tag_name || github.event.inputs.version }}
           git push -f --tag
+
+      - name: <Deploy> Prepend release notes from updateInfos.json
+        if: ${{ (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.prerelease == 'false') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ github.event.release.tag_name || github.event.inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import tempfile
+
+          version = os.environ["RELEASE_VERSION"]
+          repo = os.environ["REPO"]
+
+          with open("public/updateInfos.json", encoding="utf-8") as f:
+              infos = json.load(f)
+          entry = next((item for item in infos if item.get("version") == version), None)
+          if not entry or not entry.get("descriptions"):
+              print(f"No release notes entry found for {version}; skipping.")
+              raise SystemExit(0)
+
+          descriptions = entry["descriptions"]
+          current_body = subprocess.check_output(
+              ["gh", "release", "view", version, "--repo", repo, "--json", "body", "--jq", ".body"],
+              text=True,
+          ).strip()
+          if descriptions[0] in current_body:
+              print(f"Release notes for {version} already applied; skipping.")
+              raise SystemExit(0)
+
+          if not current_body:
+              generated = json.loads(
+                  subprocess.check_output(
+                      ["gh", "api", f"repos/{repo}/releases/generate-notes", "-f", f"tag_name={version}"],
+                      text=True,
+                  )
+              )
+              current_body = generated.get("body", "").strip()
+
+          bullets = "\n".join(f"* {line}" for line in descriptions)
+          marker = "## What's Changed"
+          if marker in current_body:
+              idx = current_body.index(marker)
+              before = current_body[:idx]
+              after = current_body[idx + len(marker):].lstrip("\r\n")
+              new_body = f"{before}{marker}\n{bullets}\n{after}\n"
+          elif current_body:
+              new_body = f"{marker}\n{bullets}\n\n{current_body}\n"
+          else:
+              new_body = f"{marker}\n{bullets}\n"
+
+          with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+              tf.write(new_body)
+              notes_path = tf.name
+          try:
+              subprocess.check_call(
+                  ["gh", "release", "edit", version, "--repo", repo, "--notes-file", notes_path]
+              )
+          finally:
+              os.unlink(notes_path)
+          PY
