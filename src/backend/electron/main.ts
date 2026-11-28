@@ -207,6 +207,31 @@ void app.whenReady().then(() => {
   );
 });
 
+// CSP ヘッダの設定
+// AivisSpeech では GTM を無効化し、GA4 への送信には外部スクリプトを読み込まない ga4mp (sendBeacon) を使用しているため、
+// script-src には外部ドメインを含めず 'self' と 'wasm-unsafe-eval' のみを許可する
+void app.whenReady().then(() => {
+  let urls: string[];
+  if (isDevelopment && import.meta.env.VITE_DEV_SERVER_URL != undefined) {
+    const { protocol, hostname } = new URL(import.meta.env.VITE_DEV_SERVER_URL);
+    urls = [`${protocol}//${hostname}/*`];
+  } else {
+    urls = ["app://./*"];
+  }
+  const cspHeaderValue = "script-src 'self' 'wasm-unsafe-eval'";
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls },
+    (details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          "Content-Security-Policy": [cspHeaderValue],
+        },
+      });
+    },
+  );
+});
+
 // engine
 const vvppEngineDir = path.join(app.getPath("userData"), "vvpp-engines");
 

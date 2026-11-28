@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  vite-plugin-checker@0.9.0:
+    hash: 6d2f6b1195e42e2a9acb4e7645dee759cdd76c58ba0bd437814a936a9f82b77c
+    path: patches/vite-plugin-checker@0.9.0.patch
+
 importers:
 
   .:
@@ -323,7 +328,7 @@ importers:
         version: 6.2.0(@types/node@22.13.9)(jiti@2.4.2)(sass-embedded@1.85.1)(terser@5.46.1)(tsx@4.19.3)
       vite-plugin-checker:
         specifier: 0.9.0
-        version: 0.9.0(eslint@9.21.0(jiti@2.4.2))(optionator@0.9.4)(typescript@5.8.2)(vite@6.2.0(@types/node@22.13.9)(jiti@2.4.2)(sass-embedded@1.85.1)(terser@5.46.1)(tsx@4.19.3))(vue-tsc@2.2.8(typescript@5.8.2))
+        version: 0.9.0(patch_hash=6d2f6b1195e42e2a9acb4e7645dee759cdd76c58ba0bd437814a936a9f82b77c)(eslint@9.21.0(jiti@2.4.2))(optionator@0.9.4)(typescript@5.8.2)(vite@6.2.0(@types/node@22.13.9)(jiti@2.4.2)(sass-embedded@1.85.1)(terser@5.46.1)(tsx@4.19.3))(vue-tsc@2.2.8(typescript@5.8.2))
       vite-plugin-electron:
         specifier: 0.29.0
         version: 0.29.0
@@ -13051,7 +13056,7 @@ snapshots:
       - tsx
       - yaml
 
-  vite-plugin-checker@0.9.0(eslint@9.21.0(jiti@2.4.2))(optionator@0.9.4)(typescript@5.8.2)(vite@6.2.0(@types/node@22.13.9)(jiti@2.4.2)(sass-embedded@1.85.1)(terser@5.46.1)(tsx@4.19.3))(vue-tsc@2.2.8(typescript@5.8.2)):
+  vite-plugin-checker@0.9.0(patch_hash=6d2f6b1195e42e2a9acb4e7645dee759cdd76c58ba0bd437814a936a9f82b77c)(eslint@9.21.0(jiti@2.4.2))(optionator@0.9.4)(typescript@5.8.2)(vite@6.2.0(@types/node@22.13.9)(jiti@2.4.2)(sass-embedded@1.85.1)(terser@5.46.1)(tsx@4.19.3))(vue-tsc@2.2.8(typescript@5.8.2)):
     dependencies:
       '@babel/code-frame': 7.29.0
       chokidar: 4.0.3

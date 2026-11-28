@@ -181,6 +181,9 @@
       "esbuild",
       "msw",
       "vue-demi"
-    ]
+    ],
+    "patchedDependencies": {
+      "vite-plugin-checker@0.9.0": "patches/vite-plugin-checker@0.9.0.patch"
+    }
   }
 }
