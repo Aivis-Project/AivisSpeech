@@ -338,6 +338,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
+          generate_release_notes: true
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             ${{ matrix.compressed_artifact_name }}-${{ env.AIVISSPEECH_EDITOR_VERSION }}.zip
@@ -458,6 +459,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
+          generate_release_notes: true
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             dist_electron/*.7z.*
@@ -476,6 +478,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
+          generate_release_notes: true
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             dist_electron/*.dmg
@@ -495,6 +498,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ github.event.inputs.prerelease }}
+          generate_release_notes: true
           tag_name: ${{ env.AIVISSPEECH_EDITOR_VERSION }}
           files: |-
             dist_electron/nsis-web/out/*.7z.*
