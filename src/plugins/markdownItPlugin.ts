@@ -22,40 +22,21 @@ export const createMarkdownIt = (options: { html: boolean }): MarkdownIt => {
   md.use(MarkdownItGitHubAlerts);
 
   // html: false のときは markdown-it-github-alerts のカスタム見出しも生 HTML として出力しない
+  // alert_open の描画ごとに配列コピーしないよう、トークン生成直後に1パスで見出しをエスケープする
   if (!options.html) {
-    const defaultAlertOpen = md.renderer.rules.alert_open;
-    if (defaultAlertOpen) {
-      md.renderer.rules.alert_open = function (
-        tokens,
-        idx,
-        renderOptions,
-        env,
-        self,
-      ) {
-        const token = tokens[idx];
-        const meta = token.meta as
-          | { title?: unknown; type?: unknown; icon?: unknown }
-          | undefined;
-        if (meta && typeof meta.title === "string") {
-          const escapedToken = Object.assign(
-            Object.create(
-              Object.getPrototypeOf(token) as object | null,
-            ) as typeof token,
-            token,
-            {
-              meta: {
-                ...meta,
-                title: md.utils.escapeHtml(meta.title),
-              },
-            },
-          );
-          const nextTokens = tokens.slice();
-          nextTokens[idx] = escapedToken;
-          return defaultAlertOpen(nextTokens, idx, renderOptions, env, self);
+    md.core.ruler.after(
+      "github-alerts",
+      "escape-github-alerts-title",
+      (state) => {
+        for (const token of state.tokens) {
+          if (token.type !== "alert_open") continue;
+          const meta = token.meta as { title?: unknown } | undefined;
+          if (meta && typeof meta.title === "string") {
+            meta.title = md.utils.escapeHtml(meta.title);
+          }
         }
-        return defaultAlertOpen(tokens, idx, renderOptions, env, self);
-      };
-    }
+      },
+    );
   }
 
   // 全てのリンクに_blankを付ける
