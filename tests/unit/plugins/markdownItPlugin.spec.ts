@@ -25,12 +25,18 @@ describe("markdownItPlugin", () => {
     expect(rendered).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   });
 
-  test("html: false でも GitHub Alerts と通常リンク・オートリンクを正しく描画する", () => {
+  test("html: false でも GitHub Alerts と通常リンク・オートリンクを正しく描画し、カスタム見出しの生 HTML はエスケープする", () => {
     const md = createMarkdownIt({ html: false });
     const rendered = md.render(
       [
         "> [!NOTE]",
         "> 注意事項の本文",
+        "",
+        "> [!TIP] 注意事項 & 補足",
+        "> カスタム見出しの本文",
+        "",
+        "> [!WARNING] <img src=x onerror=\"alert(1)\">",
+        "> 見出しにタグを含む本文",
         "",
         "詳しくは https://aivis-project.com/ と <https://fsf.org/> を参照。",
       ].join("\n"),
@@ -38,6 +44,11 @@ describe("markdownItPlugin", () => {
 
     expect(rendered).toContain("markdown-alert-note");
     expect(rendered).toContain("注意事項の本文");
+    expect(rendered).toContain("markdown-alert-tip");
+    expect(rendered).toContain("注意事項 &amp; 補足");
+    expect(rendered).toContain("markdown-alert-warning");
+    expect(rendered).not.toContain("<img");
+    expect(rendered).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
     expect(rendered).toContain(
       "<a href=\"https://aivis-project.com/\" target=\"_blank\">https://aivis-project.com/</a>",
     );
@@ -65,7 +76,7 @@ describe("markdownItPlugin", () => {
       },
       props: {
         policy: [
-          "> [!IMPORTANT]",
+          "> [!IMPORTANT] <img src=x onerror=\"alert(2)\">",
           "> 利用条件",
           "",
           "<img src=x onerror=\"alert(1)\">",
@@ -76,6 +87,7 @@ describe("markdownItPlugin", () => {
 
     expect(wrapper.find(".markdown-alert-important").exists()).toBe(true);
     expect(wrapper.find('img[src="x"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("<img src=x onerror=\"alert(2)\">");
     expect(wrapper.text()).toContain("<img src=x onerror=\"alert(1)\">");
 
     wrapper.unmount();

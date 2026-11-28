@@ -733,7 +733,9 @@ interface ParsedCreator {
 }
 
 // npm の package.json 形式の creator 文字列をパースするための正規表現パターン
-const CREATOR_PATTERN = /^(?<name>[^<(]+?)?(?:\s*<(?<email>[^>]+)>)?(?:\s*\((?<url>[^)]+)\))?$/;
+// URL は http/https（ホスト部あり）のみ抽出し、メールも簡易検証して通常の括弧書きを壊さないようにする
+const CREATOR_PATTERN =
+  /^(?<name>.*?)(?:\s*<(?<email>[^\s@<>?&#]+@[^\s@<>?&#]+)>)?(?:\s*\((?<url>https?:\/\/[^)\s/][^)\s]*)\))?$/i;
 
 /**
  * http / https スキームの有効な URL かどうかを判定する
@@ -761,15 +763,21 @@ const parseCreator = (raw_creator: string): ParsedCreator => {
   const name = matched.groups.name?.trim();
   const email = matched.groups.email?.trim();
   const rawUrl = matched.groups.url?.trim();
-  const safeUrl = rawUrl && isSafeHttpUrl(rawUrl) ? rawUrl : undefined;
+
+  // 正規表現を通った URL でも構文不正ならリンク化せず、元の文字列をそのまま表示する
+  if (rawUrl && !isSafeHttpUrl(rawUrl)) {
+    return {
+      name: normalized,
+    };
+  }
 
   // 名前が空の場合は、メールアドレスもしくは URL を表示名として利用する
   const display_name = name && name.length > 0
     ? name
     : email && email.length > 0
       ? email
-      : safeUrl
-        ? safeUrl
+      : rawUrl && rawUrl.length > 0
+        ? rawUrl
         : normalized;
 
   const parsed_creator: ParsedCreator = {
@@ -779,8 +787,8 @@ const parseCreator = (raw_creator: string): ParsedCreator => {
   if (email && email.length > 0) {
     parsed_creator.email = email;
   }
-  if (safeUrl) {
-    parsed_creator.url = safeUrl;
+  if (rawUrl && rawUrl.length > 0) {
+    parsed_creator.url = rawUrl;
   }
 
   return parsed_creator;

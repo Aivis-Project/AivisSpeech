@@ -26,7 +26,15 @@ const aivmInfo = {
     description,
     creators: [
       "安全制作者 <safe@example.com> (https://example.com/)",
-      "危険制作者 (javascript:alert(1))",
+      "括弧付き制作者 (CV)",
+      "括弧とURL制作者 (CV) (https://example.com/cv)",
+      "(https://only-url.example.com/)",
+      "<only-mail@example.com>",
+      "危険制作者 (javascript:void+0)",
+      "FTP制作者 (ftp://example.com/)",
+      "不正URL制作者 (http://:80)",
+      "山括弧制作者 <CV>",
+      "パラメータ付きメール <a@example.com?subject=hi>",
     ],
     modelArchitecture: "Style-Bert-VITS2 (JP-Extra)",
     modelFormat: "ONNX",
@@ -96,7 +104,7 @@ describe("ModelManageDialog.vue", () => {
     expect(document.body.querySelector('img[src="x"]')).toBeNull();
     expect(document.body.dataset.xss).toBeUndefined();
 
-    // 制作者リンクは http/https と mailto だけを許可し、javascript: はリンク化しない
+    // 制作者リンクは有効な http/https とメールアドレスだけを許可し、通常の括弧書きや非許可表記はテキストのまま残す
     const safeCreatorLink = document.body.querySelector<HTMLAnchorElement>(
       'a[href="https://example.com/"]',
     );
@@ -105,8 +113,39 @@ describe("ModelManageDialog.vue", () => {
     expect(
       document.body.querySelector('a[href="mailto:safe@example.com"]'),
     ).not.toBeNull();
+
+    const cvWithUrlLink = document.body.querySelector<HTMLAnchorElement>(
+      'a[href="https://example.com/cv"]',
+    );
+    expect(cvWithUrlLink).not.toBeNull();
+    expect(cvWithUrlLink?.textContent?.trim()).toBe("括弧とURL制作者 (CV)");
+
+    expect(
+      document.body.querySelector('a[href="https://only-url.example.com/"]'),
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('a[href="mailto:only-mail@example.com"]'),
+    ).not.toBeNull();
+
     expect(document.body.querySelector('a[href^="javascript:"]')).toBeNull();
-    expect(document.body.textContent).toContain("危険制作者");
+    expect(document.body.querySelector('a[href^="ftp:"]')).toBeNull();
+    expect(document.body.querySelector('a[href="http://:80"]')).toBeNull();
+    expect(document.body.querySelector('a[href="CV"]')).toBeNull();
+    expect(document.body.querySelector('a[href="mailto:CV"]')).toBeNull();
+    expect(
+      document.body.querySelector('a[href^="mailto:a@example.com?"]'),
+    ).toBeNull();
+
+    const creatorsText =
+      document.body.querySelector(".details-creators")?.textContent ?? "";
+    expect(creatorsText).toContain("括弧付き制作者 (CV)");
+    expect(creatorsText).toContain("危険制作者 (javascript:void+0)");
+    expect(creatorsText).toContain("FTP制作者 (ftp://example.com/)");
+    expect(creatorsText).toContain("不正URL制作者 (http://:80)");
+    expect(creatorsText).toContain("山括弧制作者 <CV>");
+    expect(creatorsText).toContain(
+      "パラメータ付きメール <a@example.com?subject=hi>",
+    );
 
     wrapper.unmount();
   });

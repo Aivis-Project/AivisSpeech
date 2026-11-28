@@ -21,6 +21,43 @@ export const createMarkdownIt = (options: { html: boolean }): MarkdownIt => {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
   md.use(MarkdownItGitHubAlerts);
 
+  // html: false のときは markdown-it-github-alerts のカスタム見出しも生 HTML として出力しない
+  if (!options.html) {
+    const defaultAlertOpen = md.renderer.rules.alert_open;
+    if (defaultAlertOpen) {
+      md.renderer.rules.alert_open = function (
+        tokens,
+        idx,
+        renderOptions,
+        env,
+        self,
+      ) {
+        const token = tokens[idx];
+        const meta = token.meta as
+          | { title?: unknown; type?: unknown; icon?: unknown }
+          | undefined;
+        if (meta && typeof meta.title === "string") {
+          const escapedToken = Object.assign(
+            Object.create(
+              Object.getPrototypeOf(token) as object | null,
+            ) as typeof token,
+            token,
+            {
+              meta: {
+                ...meta,
+                title: md.utils.escapeHtml(meta.title),
+              },
+            },
+          );
+          const nextTokens = tokens.slice();
+          nextTokens[idx] = escapedToken;
+          return defaultAlertOpen(nextTokens, idx, renderOptions, env, self);
+        }
+        return defaultAlertOpen(tokens, idx, renderOptions, env, self);
+      };
+    }
+  }
+
   // 全てのリンクに_blankを付ける
   // https://github.com/markdown-it/markdown-it/blob/master/docs/architecture.md#renderer
   const defaultRender =
