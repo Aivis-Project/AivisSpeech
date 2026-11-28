@@ -735,7 +735,7 @@ interface ParsedCreator {
 // npm の package.json 形式の creator 文字列をパースするための正規表現パターン
 // URL は http/https（ホスト部あり）のみ抽出し、メールも簡易検証して通常の括弧書きを壊さないようにする
 const CREATOR_PATTERN =
-  /^(?<name>.*?)(?:\s*<(?<email>[^\s@<>?&#]+@[^\s@<>?&#]+)>)?(?:\s*\((?<url>https?:\/\/[^)\s/][^)\s]*)\))?$/i;
+  /^(?<name>.*?)(?:\s*<\s*(?<email>[^\s@<>?&#]+@[^\s@<>?&#]+)\s*>)?(?:\s*\(\s*(?<url>https?:\/\/[^)\s/][^)\s]*)\s*\))?$/i;
 
 /**
  * http / https スキームの有効な URL かどうかを判定する

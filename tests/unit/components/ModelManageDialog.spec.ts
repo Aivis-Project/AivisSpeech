@@ -26,6 +26,7 @@ const aivmInfo = {
     description,
     creators: [
       "安全制作者 <safe@example.com> (https://example.com/)",
+      "空白入り制作者 < spaced@example.com > ( https://spaced.example.com/ )",
       "括弧付き制作者 (CV)",
       "括弧とURL制作者 (CV) (https://example.com/cv)",
       "(https://only-url.example.com/)",
@@ -112,6 +113,15 @@ describe("ModelManageDialog.vue", () => {
     expect(safeCreatorLink?.textContent?.trim()).toBe("安全制作者");
     expect(
       document.body.querySelector('a[href="mailto:safe@example.com"]'),
+    ).not.toBeNull();
+
+    const spacedCreatorLink = document.body.querySelector<HTMLAnchorElement>(
+      'a[href="https://spaced.example.com/"]',
+    );
+    expect(spacedCreatorLink).not.toBeNull();
+    expect(spacedCreatorLink?.textContent?.trim()).toBe("空白入り制作者");
+    expect(
+      document.body.querySelector('a[href="mailto:spaced@example.com"]'),
     ).not.toBeNull();
 
     const cvWithUrlLink = document.body.querySelector<HTMLAnchorElement>(
