@@ -24,7 +24,10 @@ const aivmInfo = {
     manifestVersion: "1.0",
     name: "検証用モデル",
     description,
-    creators: [],
+    creators: [
+      "安全制作者 <safe@example.com> (https://example.com/)",
+      "危険制作者 (javascript:alert(1))",
+    ],
     modelArchitecture: "Style-Bert-VITS2 (JP-Extra)",
     modelFormat: "ONNX",
     uuid: "00000000-0000-4000-8000-00000000c0de",
@@ -92,6 +95,18 @@ describe("ModelManageDialog.vue", () => {
     // タグは要素として生成されず、イベントハンドラも実行されない
     expect(document.body.querySelector('img[src="x"]')).toBeNull();
     expect(document.body.dataset.xss).toBeUndefined();
+
+    // 制作者リンクは http/https と mailto だけを許可し、javascript: はリンク化しない
+    const safeCreatorLink = document.body.querySelector<HTMLAnchorElement>(
+      'a[href="https://example.com/"]',
+    );
+    expect(safeCreatorLink).not.toBeNull();
+    expect(safeCreatorLink?.textContent?.trim()).toBe("安全制作者");
+    expect(
+      document.body.querySelector('a[href="mailto:safe@example.com"]'),
+    ).not.toBeNull();
+    expect(document.body.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(document.body.textContent).toContain("危険制作者");
 
     wrapper.unmount();
   });

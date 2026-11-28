@@ -7,14 +7,15 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useMarkdownIt } from "@/plugins/markdownItPlugin";
+import { useMarkdownItWithoutHtml } from "@/plugins/markdownItPlugin";
 
 const props = defineProps<{
   policy: string;
 }>();
 const policyHtml = ref("");
 
-const md = useMarkdownIt();
+// 外部エンジンの利用規約も表示するため、生 HTML を解釈しないインスタンスを使う
+const md = useMarkdownItWithoutHtml();
 
 onMounted(async () => {
   policyHtml.value = md.render(props.policy);

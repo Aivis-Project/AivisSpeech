@@ -735,6 +735,18 @@ interface ParsedCreator {
 // npm の package.json 形式の creator 文字列をパースするための正規表現パターン
 const CREATOR_PATTERN = /^(?<name>[^<(]+?)?(?:\s*<(?<email>[^>]+)>)?(?:\s*\((?<url>[^)]+)\))?$/;
 
+/**
+ * http / https スキームの有効な URL かどうかを判定する
+ */
+const isSafeHttpUrl = (rawUrl: string): boolean => {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 const parseCreator = (raw_creator: string): ParsedCreator => {
   // 制作者情報を npm の author 形式から抽出し、表示用に整形する
   const normalized = raw_creator.trim();
@@ -748,15 +760,16 @@ const parseCreator = (raw_creator: string): ParsedCreator => {
 
   const name = matched.groups.name?.trim();
   const email = matched.groups.email?.trim();
-  const url = matched.groups.url?.trim();
+  const rawUrl = matched.groups.url?.trim();
+  const safeUrl = rawUrl && isSafeHttpUrl(rawUrl) ? rawUrl : undefined;
 
   // 名前が空の場合は、メールアドレスもしくは URL を表示名として利用する
   const display_name = name && name.length > 0
     ? name
     : email && email.length > 0
       ? email
-      : url && url.length > 0
-        ? url
+      : safeUrl
+        ? safeUrl
         : normalized;
 
   const parsed_creator: ParsedCreator = {
@@ -766,8 +779,8 @@ const parseCreator = (raw_creator: string): ParsedCreator => {
   if (email && email.length > 0) {
     parsed_creator.email = email;
   }
-  if (url && url.length > 0) {
-    parsed_creator.url = url;
+  if (safeUrl) {
+    parsed_creator.url = safeUrl;
   }
 
   return parsed_creator;

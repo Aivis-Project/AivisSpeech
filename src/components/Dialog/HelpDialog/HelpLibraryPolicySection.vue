@@ -77,14 +77,15 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useStore } from "@/store";
-import { useMarkdownIt } from "@/plugins/markdownItPlugin";
+import { useMarkdownItWithoutHtml } from "@/plugins/markdownItPlugin";
 import { EngineId, SpeakerId } from "@/type/preload";
 import { getOrThrow } from "@/helpers/mapHelper";
 
 type DetailKey = { engine: EngineId; character: SpeakerId };
 
 const store = useStore();
-const md = useMarkdownIt();
+// 音声合成モデルのライセンス本文は外部モデル由来のため、生 HTML を解釈しないインスタンスを使う
+const md = useMarkdownItWithoutHtml();
 
 const sortedEngineInfos = computed(() => store.getters.GET_SORTED_ENGINE_INFOS);
 
