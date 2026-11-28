@@ -10,8 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "バージョン情報 (A.BB.C / A.BB.C-preview.D)"
-        required: true
+        description: "バージョン情報 (A.BB.C / A.BB.C-preview.D / 空の場合はリリースを作成せずビルドと E2E のみ実行)"
+        required: false
+        default: ""
       prerelease:
         description: "プレリリースかどうか"
         type: boolean
