@@ -47,14 +47,14 @@ jobs:
         uses: ./.github/actions/setup-environment
       - run: pnpm run electron:build
 
-  # 自動アップデート機能のユニットテスト
-  test-updater-unit:
+  # unit テスト
+  unit-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Setup environment
         uses: ./.github/actions/setup-environment
-      - run: pnpm run test-updater:unit
+      - run: pnpm run test:unit
 
   lint:
     runs-on: ubuntu-latest
