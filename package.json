@@ -141,7 +141,7 @@
     "chromatic": "11.27.0",
     "cross-env": "7.0.3",
     "dotenv": "16.4.7",
-    "electron": "45.3.3",
+    "electron": "45.5.0",
     "electron-builder": "26.18.1",
     "electron-devtools-installer": "4.0.0",
     "eslint": "9.21.0",
