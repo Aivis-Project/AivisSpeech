@@ -225,7 +225,7 @@ jobs:
           version: ${{ env.AIVISSPEECH_ENGINE_VERSION }}
           dest: ${{ github.workspace }}/AivisSpeech-Engine
           target: ${{ matrix.aivisspeech_engine_asset_name }}
-          token: ${{ secrets.ENGINE_DOWNLOADER_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Merge AivisSpeech Engine into prepackage/
         if: startsWith(matrix.artifact_name, 'windows-') || startsWith(matrix.artifact_name, 'linux-')
