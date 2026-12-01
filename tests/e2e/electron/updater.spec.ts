@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   _electron as electron,
+  type ElectronApplication,
   expect,
   type Locator,
   Page,
@@ -36,6 +37,8 @@ const INITIAL_OR_UPDATE_DIALOG_POLL_INTERVAL_MS = 500;
 const WINDOWS_INSTALLER_CLICK_TIMEOUT_MS = 30 * 1000;
 /** Windows インストーラーのプロセス出現を待つ上限時間 (ms) */
 const WINDOWS_INSTALLER_PROCESS_TIMEOUT_MS = 60 * 1000;
+/** 異常終了時の app.close() 完了を待つ上限時間 (ms) */
+const APP_CLOSE_TIMEOUT_MS = 15 * 1000;
 /** CI の初回起動ダイアログを抑制するために保存する設定ファイルのマイグレーションバージョン */
 const E2E_CONFIG_MIGRATION_VERSION = "1.2.0";
 
@@ -417,6 +420,56 @@ async function waitAndDetachMacDmg(): Promise<void> {
 }
 
 /**
+ * メインウィンドウの初回ナビゲーションと preload の初期化完了を待つ。
+ * @param page Electron のメインウィンドウ
+ * @param timeout 待機上限時間 (ms)
+ */
+async function waitForRendererReady(
+  page: Page,
+  timeout: number,
+): Promise<void> {
+  // app.firstWindow() は BrowserWindow 生成直後 (about:blank から app://./index.html への遷移途中) に返ることがある
+  await page.waitForURL((url) => url.protocol === "app:", { timeout });
+  await page.waitForLoadState("domcontentloaded", { timeout });
+  await page.waitForFunction(
+    () => typeof window.backend?.getUpdateInfosUrl === "function",
+    undefined,
+    { timeout },
+  );
+}
+
+/**
+ * テスト失敗時の後片付けで Electron アプリを確実に終了させる。
+ * @param app 起動済みの Electron アプリ
+ */
+async function closeElectronAppSafely(app: ElectronApplication): Promise<void> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const closeResult = await Promise.race([
+      app
+        .close()
+        .then(() => "closed" as const)
+        .catch(() => "closed" as const),
+      new Promise<"timeout">((resolve) => {
+        timeoutId = setTimeout(() => resolve("timeout"), APP_CLOSE_TIMEOUT_MS);
+      }),
+    ]);
+
+    if (closeResult === "timeout") {
+      try {
+        app.process().kill();
+      } catch {
+        // 既に終了している場合は無視する
+      }
+    }
+  } finally {
+    if (timeoutId != undefined) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
+/**
  * レンダラーから見たアップデート情報 URL と fetch 可否を検証する。
  * @param page Electron のメインウィンドウ
  */
@@ -457,9 +510,12 @@ test("パッケージ済みアプリで更新通知から実インストーラ�
     expectedInstallerFileName,
   );
   const downloadStartedAt = Date.now();
+  const windowReadyTimeoutMs = process.env.CI ? 120 * 1000 : 60 * 1000;
+  let app: ElectronApplication | undefined;
+  let appClosed = false;
 
   try {
-    const app = await electron.launch({
+    app = await electron.launch({
       executablePath: getAppExecutablePath(),
       cwd: path.dirname(getAppExecutablePath()),
       env: packagedAppLaunchEnvironment,
@@ -477,7 +533,7 @@ test("パッケージ済みアプリで更新通知から実インストーラ�
 
     const page = await app.firstWindow({
       // CI 環境ではタイムアウト時間を長めに設定
-      timeout: process.env.CI ? 120 * 1000 : 60 * 1000,
+      timeout: windowReadyTimeoutMs,
     });
     page.on("console", (message) => {
       console.log(`[renderer:${message.type()}] ${message.text()}`);
@@ -491,6 +547,7 @@ test("パッケージ済みアプリで更新通知から実インストーラ�
       );
     });
 
+    await waitForRendererReady(page, windowReadyTimeoutMs);
     await verifyRendererCanFetchUpdateInfos(page);
     await completeInitialDialogsIfNeeded(page);
 
@@ -530,6 +587,7 @@ test("パッケージ済みアプリで更新通知から実インストーラ�
         expectedInstallerFileName,
       );
       await app.close().catch(() => undefined);
+      appClosed = true;
       return;
     }
 
@@ -538,11 +596,15 @@ test("パッケージ済みアプリで更新通知から実インストーラ�
       await launchInstallerButton.click();
       await waitAndDetachMacDmg();
       await app.close();
+      appClosed = true;
       return;
     }
 
     throw new Error(`Unsupported platform: ${process.platform}`);
   } finally {
+    if (app != undefined && !appClosed) {
+      await closeElectronAppSafely(app);
+    }
     await stopUpdateTestServer();
   }
 });
