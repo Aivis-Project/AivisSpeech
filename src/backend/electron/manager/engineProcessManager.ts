@@ -11,6 +11,10 @@ import {
   type HostInfo,
   isAssignablePort,
 } from "../portHelper";
+import {
+  sendWin32CtrlC,
+  waitForWin32CtrlCIdle,
+} from "../win32ConsoleSignal";
 
 import { getConfigManager } from "../electronConfig";
 import { getEngineInfoManager } from "./engineInfoManager";
@@ -18,6 +22,26 @@ import { EngineId, EngineInfo } from "@/type/preload";
 import { createLogger } from "@/helpers/log";
 
 const log = createLogger("EngineProcessManager");
+
+// Windows で CTRL_C_EVENT を送信した後に強制終了へフォールバックするまでの待機時間 (ms)
+const WIN32_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;
+
+// 同一プロセスへ CTRL_C_EVENT を 2 回送信すると Uvicorn が強制終了へ切り替わり
+// Shutdown 処理が省略されるため、最初の送信 Promise をプロセス単位で共有して重複送信を防ぐ
+const ctrlCSignalPromises = new WeakMap<ChildProcess, Promise<boolean>>();
+
+function sendWin32CtrlCOnce(
+  engineProcess: ChildProcess,
+  enginePid: number,
+): { promise: Promise<boolean>; isDuplicate: boolean } {
+  const existing = ctrlCSignalPromises.get(engineProcess);
+  if (existing != undefined) {
+    return { promise: existing, isDuplicate: true };
+  }
+  const promise = sendWin32CtrlC(enginePid);
+  ctrlCSignalPromises.set(engineProcess, promise);
+  return { promise, isDuplicate: false };
+}
 
 type EngineProcessContainer = {
   willQuitEngine: boolean;
@@ -31,6 +55,7 @@ export class EngineProcessManager {
   defaultEngineInfos: EngineInfo[] = [];
   additionalEngineInfos: EngineInfo[] = [];
   engineProcessContainers: Record<EngineId, EngineProcessContainer> = {};
+  restartingEnginePromises: Partial<Record<EngineId, Promise<void>>> = {};
 
   constructor(payload: {
     onEngineProcessError: (engineInfo: EngineInfo, error: Error) => void;
@@ -161,9 +186,17 @@ export class EngineProcessManager {
     log.info(`ENGINE ${engineId} path: ${enginePath}`);
     log.info(`ENGINE ${engineId} args: ${JSON.stringify(args)}`);
 
+    // Windows で他エンジンの CTRL_C_EVENT 送信中に spawn すると親の一時的な Ctrl+C 無視設定が継承されるため、送信完了まで待つ
+    await waitForWin32CtrlCIdle();
+
     const engineProcess = spawn(enginePath, args, {
       cwd: path.dirname(enginePath),
-      env: { ...process.env, VV_OUTPUT_LOG_UTF8: "1" },
+      env: {
+        ...process.env,
+        VV_OUTPUT_LOG_UTF8: "1",
+        AIVISSPEECH_EDITOR_VERSION: app.getVersion(),
+      },
+      windowsHide: true,
     });
     engineProcessContainer.engineProcess = engineProcess;
 
@@ -277,18 +310,83 @@ export class EngineProcessManager {
       // エラーダイアログを抑制
       engineProcessContainer.willQuitEngine = true;
 
-      // プロセス終了時のイベントハンドラ
-      engineProcess.once("close", () => {
+      let settled = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer != undefined) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = undefined;
+        }
         log.info(`ENGINE ${engineId}: Process closed`);
         resolve();
-      });
+      };
 
-      treeKill(enginePid, (error) => {
-        if (error != undefined) {
-          log.error(`ENGINE ${engineId}: Error during killing process`);
-          reject(error);
+      // プロセス終了時のイベントハンドラ
+      engineProcess.once("close", finish);
+
+      const isProcessAlreadyExited = () =>
+        engineProcess.exitCode != undefined ||
+        engineProcess.signalCode != undefined;
+
+      const fallbackToTreeKill = () => {
+        if (settled) return;
+        if (isProcessAlreadyExited()) {
+          log.info(
+            `ENGINE ${engineId}: Process already exited, waiting for close event (PID=${enginePid})`,
+          );
+          return;
         }
-      });
+        treeKill(enginePid, (error) => {
+          if (error != undefined && !settled) {
+            if (isProcessAlreadyExited()) {
+              log.info(
+                `ENGINE ${engineId}: Process exited during treeKill, waiting for close event (PID=${enginePid})`,
+              );
+              return;
+            }
+            settled = true;
+            engineProcess.removeListener("close", finish);
+            log.error(`ENGINE ${engineId}: Error during killing process`);
+            reject(error);
+          }
+        });
+      };
+
+      if (process.platform === "win32") {
+        // Windows の tree-kill は taskkill /F で強制終了するため、まず Win32 CTRL_C_EVENT でグレースフル終了を試みる
+        const { promise: ctrlCPromise, isDuplicate } = sendWin32CtrlCOnce(
+          engineProcess,
+          enginePid,
+        );
+        void ctrlCPromise.then((sent) => {
+          if (settled) return;
+          if (!sent) {
+            log.info(
+              `ENGINE ${engineId}: CTRL_C_EVENT unavailable, falling back to treeKill (PID=${enginePid})`,
+            );
+            fallbackToTreeKill();
+            return;
+          }
+          if (!isDuplicate) {
+            log.info(
+              `ENGINE ${engineId}: Sent CTRL_C_EVENT for graceful shutdown (PID=${enginePid})`,
+            );
+          }
+          fallbackTimer = setTimeout(() => {
+            if (settled) return;
+            log.warn(
+              `ENGINE ${engineId}: Graceful shutdown timed out after ${WIN32_GRACEFUL_SHUTDOWN_TIMEOUT_MS} ms, falling back to treeKill (PID=${enginePid})`,
+            );
+            fallbackToTreeKill();
+          }, WIN32_GRACEFUL_SHUTDOWN_TIMEOUT_MS);
+        });
+        return;
+      }
+
+      fallbackToTreeKill();
     });
   }
 
@@ -296,8 +394,18 @@ export class EngineProcessManager {
    * エンジンを再起動する。
    */
   async restartEngine(engineId: EngineId) {
+    // すでに同じエンジンの再起動が進行中であれば、多重起動を防ぐため進行中の Promise を共有する
+    const existingRestartPromise = this.restartingEnginePromises[engineId];
+    if (existingRestartPromise != undefined) {
+      log.info(
+        `ENGINE ${engineId}: Restart already in progress, waiting for existing restart`,
+      );
+      await existingRestartPromise;
+      return;
+    }
+
     // FIXME: killEngine関数を使い回すようにする
-    await new Promise<void>((resolve, reject) => {
+    const restartPromise = new Promise<void>((resolve, reject) => {
       const engineProcessContainer: EngineProcessContainer | undefined =
         this.engineProcessContainers[engineId];
       const engineProcess = engineProcessContainer?.engineProcess;
@@ -324,9 +432,18 @@ export class EngineProcessManager {
       // エンジンエラー時のエラーウィンドウ抑制用。
       engineProcessContainer.willQuitEngine = true;
 
+      let settled = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
       // 「killに使用するコマンドが終了するタイミング」と「OSがプロセスをkillするタイミング」が違うので単純にtreeKillのコールバック関数でrunEngine()を実行すると失敗します。
       // closeイベントはexitイベントよりも後に発火します。
       const restartEngineOnProcessClosedCallback = () => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer != undefined) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = undefined;
+        }
         log.info(`ENGINE ${engineId}: Process killed. Restarting process...`);
 
         void this.runEngine(engineId);
@@ -336,30 +453,89 @@ export class EngineProcessManager {
       if (engineProcess == undefined) throw Error("engineProcess == undefined");
       if (engineProcess.pid == undefined)
         throw Error("engineProcess.pid == undefined");
+      const enginePid = engineProcess.pid;
 
       engineProcess.once("close", restartEngineOnProcessClosedCallback);
 
-      // treeKillのコールバック関数はコマンドが終了した時に呼ばれます。
-      log.info(
-        `ENGINE ${engineId}: Killing current process (PID=${engineProcess.pid})...`,
-      );
-      treeKill(engineProcess.pid, (error) => {
-        // error変数の値がundefined以外であればkillコマンドが失敗したことを意味します。
-        if (error != undefined) {
-          log.error(`ENGINE ${engineId}: Failed to kill process`);
-          log.error(error);
+      const isProcessAlreadyExited = () =>
+        engineProcess.exitCode != undefined ||
+        engineProcess.signalCode != undefined;
 
-          // killに失敗したとき、closeイベントが発生せず、once listenerが消費されない
-          // listenerを削除してENGINEの意図しない再起動を防止
-          engineProcess.removeListener(
-            "close",
-            restartEngineOnProcessClosedCallback,
+      const fallbackToTreeKill = () => {
+        if (settled) return;
+        if (isProcessAlreadyExited()) {
+          log.info(
+            `ENGINE ${engineId}: Process already exited before restart, waiting for close event (PID=${enginePid})`,
           );
-
-          reject(error);
+          return;
         }
-      });
+        // treeKillのコールバック関数はコマンドが終了した時に呼ばれます。
+        log.info(
+          `ENGINE ${engineId}: Killing current process (PID=${enginePid})...`,
+        );
+        treeKill(enginePid, (error) => {
+          // error変数の値がundefined以外であればkillコマンドが失敗したことを意味します。
+          if (error != undefined && !settled) {
+            if (isProcessAlreadyExited()) {
+              log.info(
+                `ENGINE ${engineId}: Process exited during treeKill before restart, waiting for close event (PID=${enginePid})`,
+              );
+              return;
+            }
+            settled = true;
+            log.error(`ENGINE ${engineId}: Failed to kill process`);
+            log.error(error);
+
+            // kill 失敗時は close イベントが発火せず once listener が残るため、
+            // listener を削除して ENGINE の意図しない再起動を防止する
+            engineProcess.removeListener(
+              "close",
+              restartEngineOnProcessClosedCallback,
+            );
+
+            reject(error);
+          }
+        });
+      };
+
+      if (process.platform === "win32") {
+        const { promise: ctrlCPromise, isDuplicate } = sendWin32CtrlCOnce(
+          engineProcess,
+          enginePid,
+        );
+        void ctrlCPromise.then((sent) => {
+          if (settled) return;
+          if (!sent) {
+            fallbackToTreeKill();
+            return;
+          }
+          if (!isDuplicate) {
+            log.info(
+              `ENGINE ${engineId}: Sent CTRL_C_EVENT for graceful restart (PID=${enginePid})`,
+            );
+          }
+          fallbackTimer = setTimeout(() => {
+            if (settled) return;
+            log.warn(
+              `ENGINE ${engineId}: Graceful shutdown timed out before restart after ${WIN32_GRACEFUL_SHUTDOWN_TIMEOUT_MS} ms, falling back to treeKill (PID=${enginePid})`,
+            );
+            fallbackToTreeKill();
+          }, WIN32_GRACEFUL_SHUTDOWN_TIMEOUT_MS);
+        });
+        return;
+      }
+
+      fallbackToTreeKill();
     });
+
+    this.restartingEnginePromises[engineId] = restartPromise;
+    try {
+      await restartPromise;
+    } finally {
+      if (this.restartingEnginePromises[engineId] === restartPromise) {
+        delete this.restartingEnginePromises[engineId];
+      }
+    }
   }
 }
 

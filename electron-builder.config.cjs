@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { join, resolve } = require("path");
 const { readdirSync, existsSync, rmSync } = require("fs");
+const { createRequire } = require("module");
 const { config } = require("dotenv");
 const {
   default: afterAllArtifactBuild,
@@ -32,7 +33,37 @@ const WIN_SIGNING_HASH_ALGORITHMS = process.env.WIN_SIGNING_HASH_ALGORITHMS
 
 const isMac = process.platform === "darwin";
 
+const isWin = process.platform === "win32";
+
 const isArm64 = process.arch === "arm64";
+
+// Windows インストーラーのターゲットアーキテクチャ (win.target の arch と一致させる)
+const winTargetArch = "x64";
+
+// Windows ビルドでは、koffi のネイティブバイナリを resources/koffi/win32_<arch>/koffi.node へ同梱する。
+// pnpm 環境では node_modules/@koromix がトップレベルに配置されず、vite バンドル後の koffi は
+// 公式の process.resourcesPath 探索経路 (resources/koffi/win32_<arch>/koffi.node) からロードするため。
+const winKoffiExtraResources = (() => {
+  if (!isWin) {
+    return [];
+  }
+  const koffiRequire = createRequire(require.resolve("koffi"));
+  const koffiNativeDir = resolve(
+    koffiRequire.resolve(`@koromix/koffi-win32-${winTargetArch}`),
+    "..",
+  );
+  const koffiNativePath = join(
+    koffiNativeDir,
+    `win32_${winTargetArch}`,
+    "koffi.node",
+  );
+  return [
+    {
+      from: koffiNativePath,
+      to: `koffi/win32_${winTargetArch}/koffi.node`,
+    },
+  ];
+})();
 
 // electron-builderのextraFilesは、ファイルのコピー先としてAivisSpeech.app/Contents/を使用する。
 // しかし、実行ファイルはAivisSpeech.app/Contents/MacOS/にあるため、extraFilesをAivisSpeech.app/Contents/ディレクトリにコピーするのは正しくない。
@@ -63,6 +94,7 @@ const builderOptions = {
     buildResources: "build",
   },
   files: ["dist/**/*", "package.json"],
+  extraResources: [...winKoffiExtraResources],
   fileAssociations: [
     {
       ext: "aisp",
@@ -113,7 +145,7 @@ const builderOptions = {
     target: [
       {
         target: "nsis-web",
-        arch: ["x64"],
+        arch: [winTargetArch],
       },
     ],
     signtoolOptions: {
