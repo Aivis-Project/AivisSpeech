@@ -284,4 +284,59 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
     expect(generated.query).toBeUndefined();
     expect(generated.presetKey).toBe(presetKey);
   });
+
+  test("削除済みの audioKey に対する SET_AUDIO_QUERY と GET_AUDIO_PLAY_OFFSETS が例外にならない", async () => {
+    const deletedAudioKey = AudioKey(uuid4());
+    const dummyQuery = {
+      accentPhrases: [],
+      speedScale: 1,
+      pitchScale: 0,
+      intonationScale: 1,
+      tempoDynamicsScale: 1,
+      volumeScale: 1,
+      prePhonemeLength: 0.1,
+      postPhonemeLength: 0.1,
+      pauseLength: null,
+      pauseLengthScale: 1,
+      outputSamplingRate: 44100,
+      outputStereo: false,
+      kana: "",
+    };
+
+    expect(() =>
+      store.commit("SET_AUDIO_QUERY", {
+        audioKey: deletedAudioKey,
+        audioQuery: dummyQuery,
+      }),
+    ).not.toThrow();
+
+    const offsets = await store.dispatch("GET_AUDIO_PLAY_OFFSETS", {
+      audioKey: deletedAudioKey,
+    });
+    expect(offsets).toEqual([]);
+  });
+
+  test("話者情報が欠損した音声アイテムでも DEFAULT_AUDIO_FILE_NAME が例外にならずファイル名を返す", () => {
+    const audioKey = AudioKey(uuid4());
+
+    store.replaceState({
+      ...cloneWithUnwrapProxy(initialState),
+      audioKeys: [audioKey],
+      audioItems: {
+        [audioKey]: {
+          text: "こんにちは",
+          voice: {
+            engineId: EngineId("missing-engine"),
+            speakerId: SpeakerId("missing-speaker"),
+            styleId: StyleId(999),
+          },
+        },
+      },
+      characterInfos: {},
+    });
+
+    const fileName = store.getters.DEFAULT_AUDIO_FILE_NAME(audioKey);
+    expect(fileName).toContain("不明な話者");
+    expect(fileName.endsWith(".wav")).toBe(true);
+  });
 });

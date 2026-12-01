@@ -400,6 +400,7 @@ watch(nowPlaying, async (newState) => {
     const accentPhraseOffsets = await store.actions.GET_AUDIO_PLAY_OFFSETS({
       audioKey: props.activeAudioKey,
     });
+    if (accentPhraseOffsets.length === 0) return;
     const currentTimeGetter =
       store.getters.ACTIVE_AUDIO_ELEM_CURRENT_TIME_GETTER;
     // 現在再生されているaudio elementの再生時刻を描画毎に取得(監視)し、

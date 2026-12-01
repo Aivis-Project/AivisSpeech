@@ -1000,6 +1000,8 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         audioQuery,
       }: { audioKey: AudioKey; audioQuery: EditorAudioQuery },
     ) {
+      // AivisSpeech: 非同期の音声合成中にテキスト欄が削除された場合は書き戻しをスキップする
+      if (state.audioItems[audioKey] == undefined) return;
       state.audioItems[audioKey].query = audioQuery;
     },
     action(
@@ -1322,19 +1324,17 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         audioItem.voice.engineId,
         audioItem.voice.styleId,
       );
-      if (character == undefined)
-        throw new Error("assert character != undefined");
-
-      const style = character.metas.styles.find(
+      const style = character?.metas.styles.find(
         (style) => style.styleId === audioItem.voice.styleId,
       );
-      if (style == undefined) throw new Error("assert style != undefined");
 
-      const styleName = style.styleName || DEFAULT_STYLE_NAME;
+      // AivisSpeech: 話者がアンインストール済み・未ロードのプロジェクトを一括書き出ししても例外にしない
+      const characterName = character?.metas.speakerName ?? "不明な話者";
+      const styleName = style?.styleName || DEFAULT_STYLE_NAME;
       const projectName = getters.PROJECT_NAME ?? DEFAULT_PROJECT_NAME;
       return (
         buildAudioFileNameFromRawData(fileNamePattern, {
-          characterName: character.metas.speakerName,
+          characterName,
           index,
           styleName,
           text: audioItem.text,
@@ -1347,10 +1347,13 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
 
   GET_AUDIO_PLAY_OFFSETS: {
     action({ state }, { audioKey }: { audioKey: AudioKey }) {
-      const query = state.audioItems[audioKey].query;
+      const audioItem = state.audioItems[audioKey];
+      const query = audioItem?.query;
       const accentPhrases = query?.accentPhrases;
-      if (query == undefined || accentPhrases == undefined)
-        throw Error("query == undefined or accentPhrases == undefined");
+      // AivisSpeech: 連続再生中などにテキスト欄が削除された場合は空配列を返す
+      if (query == undefined || accentPhrases == undefined) {
+        return [];
+      }
 
       const offsets: number[] = [];
       let length = 0;
@@ -1882,14 +1885,15 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
           const accentPhraseOffsets = await actions.GET_AUDIO_PLAY_OFFSETS({
             audioKey,
           });
-          if (accentPhraseOffsets.length === 0)
-            throw new Error("accentPhraseOffsets.length === 0");
-          const startTime =
-            accentPhraseOffsets[getters.AUDIO_PLAY_START_POINT ?? 0];
-          if (startTime == undefined) throw Error("startTime == undefined");
-          // 小さい値が切り捨てられることでフォーカスされるアクセントフレーズが一瞬元に戻るので、
-          // 再生に影響のない程度かつ切り捨てられない値を加算する
-          offset = startTime + 10e-6;
+          if (accentPhraseOffsets.length > 0) {
+            const startTime =
+              accentPhraseOffsets[getters.AUDIO_PLAY_START_POINT ?? 0];
+            if (startTime != undefined) {
+              // 小さい値が切り捨てられることでフォーカスされるアクセントフレーズが一瞬元に戻るので、
+              // 再生に影響のない程度かつ切り捨てられない値を加算する
+              offset = startTime + 10e-6;
+            }
+          }
         }
 
         return actions.PLAY_AUDIO_PLAYER({ offset, audioKey });
