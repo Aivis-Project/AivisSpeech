@@ -714,9 +714,16 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
       newAudioItem.presetKey = nextPresetKey;
 
       // audioItemに対してプリセットを適用する
-      if (shouldApplyPreset && nextPresetKey) {
+      // AivisSpeech: エンジン未起動時など query が未生成の状態では適用をスキップする
+      if (
+        shouldApplyPreset &&
+        nextPresetKey &&
+        newAudioItem.query != undefined
+      ) {
         const preset = state.presetItems[nextPresetKey];
-        return applyAudioPresetToAudioItem(newAudioItem, preset);
+        if (preset != undefined) {
+          return applyAudioPresetToAudioItem(newAudioItem, preset);
+        }
       }
 
       // プリセットを適用しないならパラメータを引き継ぐ
@@ -1170,9 +1177,17 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
     mutation(state, { audioKey }: { audioKey: AudioKey }) {
       const audioItem = state.audioItems[audioKey];
 
-      if (!audioItem.presetKey) return;
+      // AivisSpeech: セル削除済みまたは query 未生成の状態ではプリセット適用をスキップする
+      if (
+        audioItem == undefined ||
+        !audioItem.presetKey ||
+        audioItem.query == undefined
+      ) {
+        return;
+      }
 
       const presetItem = state.presetItems[audioItem.presetKey];
+      if (presetItem == undefined) return;
       const newAudioItem = applyAudioPresetToAudioItem(audioItem, presetItem);
 
       state.audioItems[audioKey] = newAudioItem;

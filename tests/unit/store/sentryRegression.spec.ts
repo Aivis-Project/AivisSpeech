@@ -16,6 +16,7 @@ import {
   AudioKey,
   EngineId,
   EngineInfo,
+  PresetKey,
   SpeakerId,
   StyleId,
 } from "@/type/preload";
@@ -213,5 +214,74 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
         baseStyleId: StyleId(1),
       }),
     ).resolves.toBeUndefined();
+  });
+
+  test("エンジン未起動で query が未生成でもプリセット付き音声アイテム生成が例外にならない", async () => {
+    const engineId = EngineId("not-ready-engine");
+    const speakerId = SpeakerId("speaker-id");
+    const styleId = StyleId(1);
+    const presetKey = PresetKey("preset-1");
+
+    store.replaceState({
+      ...cloneWithUnwrapProxy(initialState),
+      engineIds: [engineId],
+      engineStates: { [engineId]: "STARTING" },
+      characterInfos: {
+        [engineId]: [
+          {
+            portraitPath: "",
+            metas: {
+              speakerName: "テスト話者",
+              speakerUuid: speakerId,
+              styles: [
+                {
+                  styleName: "ノーマル",
+                  styleId,
+                  engineId,
+                  iconPath: "",
+                  portraitPath: "",
+                  voiceSamplePaths: [],
+                  styleType: "talk",
+                },
+              ],
+              policy: "",
+            },
+          },
+        ],
+      },
+      defaultStyleIds: [
+        {
+          engineId,
+          speakerUuid: speakerId,
+          defaultStyleId: styleId,
+        },
+      ],
+      presetItems: {
+        [presetKey]: {
+          name: "テストプリセット",
+          speedScale: 1.2,
+          pitchScale: 0,
+          intonationScale: 1,
+          tempoDynamicsScale: 1,
+          volumeScale: 1,
+          prePhonemeLength: 0.1,
+          postPhonemeLength: 0.1,
+          pauseLength: null,
+          pauseLengthScale: 1,
+        },
+      },
+      presetKeys: [presetKey],
+      defaultPresetKeys: {
+        [`${engineId}:${speakerId}:${styleId}`]: presetKey,
+      },
+    });
+
+    const generated = await store.dispatch("GENERATE_AUDIO_ITEM", {
+      text: "テスト",
+      voice: { engineId, speakerId, styleId },
+    });
+
+    expect(generated.query).toBeUndefined();
+    expect(generated.presetKey).toBe(presetKey);
   });
 });
