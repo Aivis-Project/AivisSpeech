@@ -33,7 +33,9 @@ git tag -l --format='%(refname:short) %(creatordate:iso)' | sort -t' ' -k2
 AivisSpeech は AivisSpeech Engine を包含する。エンジン側のリリースノート (`../AivisSpeech-Engine/resources/engine_manifest_assets/update_infos.json`) の内容を取り込む。
 
 - エンジン側の変更には `Engine:` プレフィックスを付ける
+- 除外するのは「エンジン側を単体で呼び出すときにしか恩恵がない行」（例: エディタで配布していない Linux arm64 パッケージビルドなど）のみとし、それ以外は原則としてすべて取り込む
 - エンジン側の API 追加で対応する UI 機能がエディタ側にある場合は、UI 機能として記載する（プレフィックスなし）
+- 各絵文字カテゴリ内の `Engine:` ブロックでは、なるべくエンジン側の `update_infos.json` での記述順どおりに並べる（種類ごとにグループ化するかは変更量や読みやすさに応じて調整する）
 
 ### 4. Opus サブエージェントによる漏れチェック
 
