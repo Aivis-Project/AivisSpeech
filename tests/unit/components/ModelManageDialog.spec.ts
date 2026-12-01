@@ -54,7 +54,9 @@ const aivmInfo = {
   },
 } as unknown as AivmInfo;
 
-const installModelMock = vi.fn(async () => undefined);
+const installModelMock = vi.fn<(payload?: unknown) => Promise<undefined>>(
+  async () => undefined,
+);
 
 // ダイアログが音声合成エンジンからインストール済みモデルの一覧を取得する経路だけを差し替える
 vi.mock("@/store", () => ({

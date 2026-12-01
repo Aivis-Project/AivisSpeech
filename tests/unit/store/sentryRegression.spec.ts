@@ -266,7 +266,6 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
           volumeScale: 1,
           prePhonemeLength: 0.1,
           postPhonemeLength: 0.1,
-          pauseLength: null,
           pauseLengthScale: 1,
         },
       },
