@@ -54,19 +54,32 @@ const aivmInfo = {
   },
 } as unknown as AivmInfo;
 
+const installModelMock = vi.fn(async () => undefined);
+
 // ダイアログが音声合成エンジンからインストール済みモデルの一覧を取得する経路だけを差し替える
 vi.mock("@/store", () => ({
   useStore: () => ({
     getters: { DEFAULT_ENGINE_ID: "engine" },
     actions: {
       INSTANTIATE_ENGINE_CONNECTOR: async () => ({
-        invoke: (name: string) => async () => {
-          if (name !== "getInstalledAivmInfos") {
-            throw new Error(`unexpected API call: ${name}`);
+        invoke: (name: string) => async (payload?: unknown) => {
+          if (name === "getInstalledAivmInfos") {
+            return { [aivmInfo.manifest.uuid]: aivmInfo };
           }
-          return { [aivmInfo.manifest.uuid]: aivmInfo };
+          if (name === "installModel") {
+            return installModelMock(payload);
+          }
+          throw new Error(`unexpected API call: ${name}`);
         },
       }),
+      LOAD_CHARACTER: vi.fn(async () => undefined),
+      LOAD_DEFAULT_STYLE_IDS: vi.fn(async () => undefined),
+      POST_FETCH_CHARACTER_INFOS: vi.fn(async () => undefined),
+      SHOW_MESSAGE_DIALOG: vi.fn(async () => undefined),
+      SHOW_ALERT_DIALOG: vi.fn(async () => undefined),
+    },
+    state: {
+      characterInfos: {},
     },
   }),
 }));
@@ -76,6 +89,7 @@ vi.mock("@/components/Dialog/Dialog", () => ({
 }));
 
 afterEach(() => {
+  installModelMock.mockClear();
   document.body.innerHTML = "";
   delete document.body.dataset.xss;
 });
@@ -156,6 +170,63 @@ describe("ModelManageDialog.vue", () => {
     expect(creatorsText).toContain(
       "パラメータ付きメール <a@example.com?subject=hi>",
     );
+
+    wrapper.unmount();
+  });
+
+  test("URL インストールでは前後の空白を除去して送信し、途中に制御文字や空白を含む URL は拒否する", async () => {
+    const wrapper = mount(ModelManageDialog, {
+      global: { plugins: [Quasar] },
+      props: { dialogOpened: false },
+      attachTo: document.body,
+    });
+    await wrapper.setProps({ dialogOpened: true });
+    await flushPromises();
+
+    // インストール画面へ遷移して「URL を指定してインストール」を選ぶ
+    const openInstallButton = [...document.body.querySelectorAll("button")].find(
+      (button) => button.textContent?.includes("インストール / 更新"),
+    );
+    expect(openInstallButton).toBeDefined();
+    openInstallButton!.click();
+    await flushPromises();
+
+    const urlToggleButton = [...document.body.querySelectorAll("button")].find(
+      (button) => button.textContent?.includes("URL からインストール"),
+    );
+    expect(urlToggleButton).toBeDefined();
+    urlToggleButton!.click();
+    await flushPromises();
+
+    const urlInput = document.body.querySelector<HTMLInputElement>("input");
+    expect(urlInput).not.toBeNull();
+
+    const submitButton = [...document.body.querySelectorAll("button")]
+      .reverse()
+      .find((button) => button.textContent?.includes("インストール / 更新"));
+    expect(submitButton).toBeDefined();
+
+    // 途中に空白やタブを含む不正な URL ではインストールボタンが無効のまま
+    urlInput!.value =
+      "https://api.aivis-project.com/v1/aivm-models/f13c2ec8-1069-403f-a23e-503b3a270c57\t/download";
+    urlInput!.dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(submitButton!.hasAttribute("disabled")).toBe(true);
+
+    // 前後に空白を含む正当な URL はトリムされた値で API へ送信される
+    urlInput!.value =
+      "  https://hub.aivis-project.com/aivm-models/00000000-0000-4000-8000-00000000c0de  ";
+    urlInput!.dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(submitButton!.hasAttribute("disabled")).toBe(false);
+
+    submitButton!.click();
+    await flushPromises();
+
+    expect(installModelMock).toHaveBeenCalledTimes(1);
+    expect(installModelMock).toHaveBeenCalledWith({
+      url: "https://hub.aivis-project.com/aivm-models/00000000-0000-4000-8000-00000000c0de",
+    });
 
     wrapper.unmount();
   });

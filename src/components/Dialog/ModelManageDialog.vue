@@ -426,7 +426,10 @@ const selectedFile = ref<File | null>(null);
 const installUrl = ref("");
 
 const isValidUrl = (url: string): boolean => {
-  return /https?:\/\/(www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_+.~#?&//=]*)/i.test(url);
+  const trimmedUrl = url.trim();
+  return /^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_+.~#?&//=]*)$/i.test(
+    trimmedUrl,
+  );
 };
 
 const canInstall = computed(() => {
@@ -468,7 +471,7 @@ const installModel = async () => {
     if (installMethod.value === "file" && selectedFile.value) {
       await apiInstance.invoke("installModel")({ file: selectedFile.value });
     } else if (installMethod.value === "url") {
-      await apiInstance.invoke("installModel")({ url: installUrl.value });
+      await apiInstance.invoke("installModel")({ url: installUrl.value.trim() });
     }
     // 話者・スタイル一覧を再読み込み
     await reloadCharacterAndStyle();
