@@ -664,6 +664,9 @@ void app.whenReady().then(async () => {
     }
   }
 
+  if (appState.willQuit) {
+    return;
+  }
   await engineAndVvppController.launchEngines();
   if (appState.willQuit) {
     return;
