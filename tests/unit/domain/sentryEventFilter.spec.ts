@@ -219,6 +219,15 @@ describe("filterSentryErrorEvent", () => {
         ],
       },
     } as unknown as Event),
+    generateExceptionEvent(
+      "Error",
+      "Failed to open: https://aivis-project.com/ (0x800401F5)",
+    ),
+    generateExceptionEvent(
+      "Error",
+      "Failed to open: C:\\Users\\Taro\\Downloads\\sample.wav (0x3CFC)",
+    ),
+    generateExceptionEvent("Error", "Failed to open URL"),
   ])("既知の破棄対象エラーを送信しない", (event) => {
     expect(filterSentryErrorEvent(event)).toBeNull();
   });
@@ -247,6 +256,7 @@ describe("filterSentryErrorEvent", () => {
         "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json-5c16a1dd-e56f-4ab1-bbc0-84e812b0343d.tmp' -> " +
         "'C:\\Users\\Taro\\AppData\\Roaming\\AivisSpeech\\config.json'",
     ),
+    generateExceptionEvent("Error", "Failed to open file: config.json"),
   ])("本体側の修正余地があるエラーを残す", (event) => {
     expect(filterSentryErrorEvent(event)).toBe(event);
   });

@@ -47,6 +47,7 @@ const DROP_ERROR_PATTERNS: readonly RegExp[] = [
   /Fatal Error: EXCEPTION_ACCESS_VIOLATION_READ[\s\S]*atidxx64\.dll/i,
   /Fatal Error: EXCEPTION_ACCESS_VIOLATION_READ[\s\S]*D3DCompiler_47\.dll/i,
   /v8::internal::GlobalHandles::Destroy/i,
+  /Failed to open(?: URL|: .*\(0x[0-9a-f]+\))/i,
 ];
 
 const DROP_ERROR_PREDICATES: readonly SentryEventPredicate[] = [
