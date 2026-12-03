@@ -6,7 +6,7 @@ vi.mock("@/composables/useAnalytics", () => ({
   }),
 }));
 
-import { createApp, h, unref } from "vue";
+import { createApp, h, reactive, unref } from "vue";
 import { Dialog, Quasar } from "quasar";
 import { store } from "@/store";
 import { audioStore } from "@/store/audio";
@@ -713,6 +713,222 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("text のみの Redo 履歴がある未生成セルでも FETCH_AUDIO がストアへ query を書き戻さない", async () => {
+    vi.useFakeTimers();
+    try {
+      const audioKey = AudioKey(uuid4());
+      const engineId = EngineId("engine-1");
+      const speakerId = SpeakerId("speaker-1");
+      const styleId = StyleId(1);
+      const fetchedQuery: EditorAudioQuery = {
+        accentPhrases: [],
+        speedScale: 1,
+        pitchScale: 0,
+        intonationScale: 1,
+        tempoDynamicsScale: 1,
+        volumeScale: 1,
+        prePhonemeLength: 0.1,
+        postPhonemeLength: 0.1,
+        pauseLength: null,
+        pauseLengthScale: 1,
+        outputSamplingRate: 44100,
+        outputStereo: false,
+        kana: "ア",
+      };
+      const fetchAudioResult: FetchAudioResult = {
+        audioQuery: fetchedQuery,
+        blob: new Blob(),
+      };
+      const state: State = {
+        ...cloneWithUnwrapProxy(initialState),
+        audioKeys: [audioKey],
+        audioItems: {
+          [audioKey]: {
+            text: "ア",
+            voice: { engineId, speakerId, styleId },
+          },
+        },
+      };
+      commandHistory.redoCommands.talk.push({
+        id: "cmd-redo-1" as never,
+        redoPatches: [
+          { op: "replace", path: ["audioItems", audioKey, "text"], value: "イ" },
+        ],
+        undoPatches: [
+          { op: "replace", path: ["audioItems", audioKey, "text"], value: "ア" },
+        ],
+      });
+      const commit = vi.fn();
+      let dispatchedAudioItemPayload:
+        | { audioItem: AudioItem; audioKey?: AudioKey }
+        | undefined;
+      const dispatch = vi.fn(async (type: string, payload?: unknown) => {
+        if (type === "FETCH_AUDIO_QUERY") {
+          return { ...fetchedQuery };
+        }
+        if (type === "FETCH_AUDIO_FROM_AUDIO_ITEM") {
+          dispatchedAudioItemPayload = payload as {
+            audioItem: AudioItem;
+            audioKey?: AudioKey;
+          };
+          return fetchAudioResult;
+        }
+        throw new Error(`Unexpected action: ${type}`);
+      });
+      const fetchAudioAction = audioStore.actions.FETCH_AUDIO as unknown as (
+        context: unknown,
+        payload: { audioKey: AudioKey; cacheOnly?: boolean },
+      ) => Promise<FetchAudioResult>;
+
+      const promise = fetchAudioAction(
+        {
+          state,
+          getters: { IS_ENGINE_READY: vi.fn(() => true) },
+          commit,
+          dispatch,
+        },
+        { audioKey },
+      );
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(promise).resolves.toBe(fetchAudioResult);
+
+      expect(commit).not.toHaveBeenCalled();
+      expect(dispatchedAudioItemPayload?.audioKey).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("FETCH_AUDIO_FROM_AUDIO_ITEM は通常編集後に kana が更新されても合成結果の AudioQuery をストアへ書き戻す", async () => {
+    const audioKey = AudioKey(uuid4());
+    const engineId = EngineId("default-engine");
+    const speakerId = SpeakerId("speaker-1");
+    const styleId = StyleId(1);
+    const oldQuery: EditorAudioQuery = {
+      accentPhrases: [],
+      speedScale: 1,
+      pitchScale: 0,
+      intonationScale: 1,
+      tempoDynamicsScale: 1,
+      volumeScale: 1,
+      prePhonemeLength: 0.1,
+      postPhonemeLength: 0.1,
+      pauseLength: null,
+      pauseLengthScale: 1,
+      outputSamplingRate: 44100,
+      outputStereo: false,
+      kana: "ヘンシュウマエ",
+    };
+
+    const reactiveState = reactive<State>({
+      ...cloneWithUnwrapProxy(initialState),
+      engineIds: [engineId],
+      engineInfos: {
+        [engineId]: {
+          uuid: engineId,
+          protocol: "http:",
+          hostname: "127.0.0.1",
+          defaultPort: "10101",
+          pathname: "",
+          name: "AivisSpeech Engine",
+          executionEnabled: true,
+          executionFilePath: "run.exe",
+          executionArgs: [],
+          type: "path",
+          isDefault: true,
+        },
+      },
+      engineSettings: {
+        [engineId]: {
+          useGpu: false,
+          outputSamplingRate: "engineDefault",
+        },
+      },
+      engineManifests: {
+        [engineId]: {
+          manifestVersion: "0.13.1",
+          name: "AivisSpeech Engine",
+          brandName: "AivisSpeech",
+          uuid: engineId,
+          url: "",
+          icon: "",
+          defaultSamplingRate: 44100,
+          frameRate: 93.75,
+          termsOfService: "",
+          updateInfos: [],
+          dependencyLicenses: [],
+          supportedFeatures: {
+            adjustMoraPitch: true,
+            adjustPhonemeLength: true,
+            adjustSpeedScale: true,
+            adjustPitchScale: true,
+            adjustIntonationScale: true,
+            adjustVolumeScale: true,
+            adjustPauseLength: true,
+            interrogativeUpspeak: false,
+            synthesisMorphing: false,
+            sing: false,
+            manageLibrary: false,
+            returnResourceUrl: false,
+            applyKatakanaEnglish: false,
+          },
+        },
+      },
+      audioKeys: [audioKey],
+      audioItems: {
+        [audioKey]: {
+          text: "編集後のテキスト",
+          voice: { engineId, speakerId, styleId },
+          query: oldQuery,
+        },
+      },
+    });
+
+    const commit = vi.fn((type: string, payload: unknown) => {
+      if (type === "SET_AUDIO_QUERY") {
+        const { audioKey: targetKey, audioQuery } = payload as {
+          audioKey: AudioKey;
+          audioQuery: EditorAudioQuery;
+        };
+        reactiveState.audioItems[targetKey].query = audioQuery;
+      }
+    });
+    const dispatch = vi.fn(async (type: string) => {
+      if (type === "INSTANTIATE_ENGINE_CONNECTOR") {
+        return {
+          invoke: (apiName: string) => {
+            if (apiName === "synthesis") {
+              return async () => new Blob([new Uint8Array(44)]);
+            }
+            throw new Error(`Unexpected api: ${apiName}`);
+          },
+        };
+      }
+      throw new Error(`Unexpected action: ${type}`);
+    });
+    const fetchAudioFromAudioItemAction = audioStore.actions
+      .FETCH_AUDIO_FROM_AUDIO_ITEM as unknown as (
+      context: unknown,
+      payload: { audioItem: AudioItem; audioKey?: AudioKey; cacheOnly?: boolean },
+    ) => Promise<FetchAudioResult>;
+
+    const clonedItem = cloneWithUnwrapProxy(reactiveState.audioItems[audioKey]);
+    await fetchAudioFromAudioItemAction(
+      {
+        state: reactiveState,
+        commit,
+        dispatch,
+      },
+      { audioItem: clonedItem, audioKey },
+    );
+
+    expect(commit).toHaveBeenCalledWith(
+      "SET_AUDIO_QUERY",
+      expect.objectContaining({ audioKey }),
+    );
+    expect(reactiveState.audioItems[audioKey].query?.kana).toBe("編集後のテキスト");
   });
 
   test("FETCH_AUDIO のクエリ補完中にセルのテキストが変更された場合は古いクエリをストアへ書き戻さない", async () => {

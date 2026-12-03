@@ -1390,13 +1390,15 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
       { actions, getters, mutations, state },
       { audioKey, ...options }: { audioKey: AudioKey; cacheOnly?: boolean },
     ) {
-      // AivisSpeech: エンジン停止中のテキスト編集などで text だけを戻す Undo 履歴が残っている場合、
-      // ここでストアへ query を書き戻すと Undo 時に text と query が食い違うため書き戻しを抑止する
-      const hasTextOnlyUndoForAudioKey = (targetKey: AudioKey): boolean => {
-        return commandHistory.undoCommands.talk.some((command) => {
+      // AivisSpeech: エンジン停止中のテキスト編集などで text だけを戻す・やり直す履歴が残っている場合、
+      // ここでストアへ query を書き戻すと Undo/Redo 時に text と query が食い違うため書き戻しを抑止する
+      const hasTextOnlyHistoryForAudioKey = (targetKey: AudioKey): boolean => {
+        const hasTextOnlyPatch = (
+          patches: { path: (string | number)[] }[],
+        ): boolean => {
           let touchesText = false;
           let touchesQueryOrWholeItem = false;
-          for (const patch of command.undoPatches) {
+          for (const patch of patches) {
             if (patch.path[0] === "audioItems" && patch.path[1] === targetKey) {
               if (patch.path.length === 2 || patch.path[2] === "query") {
                 touchesQueryOrWholeItem = true;
@@ -1406,7 +1408,15 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
             }
           }
           return touchesText && !touchesQueryOrWholeItem;
-        });
+        };
+        return (
+          commandHistory.undoCommands.talk.some((command) =>
+            hasTextOnlyPatch(command.undoPatches),
+          ) ||
+          commandHistory.redoCommands.talk.some((command) =>
+            hasTextOnlyPatch(command.redoPatches),
+          )
+        );
       };
 
       // タイミングの関係で 0.2 秒待つ
@@ -1464,7 +1474,7 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
           latestAudioItem.query == undefined &&
           isSameCellSnapshot &&
           audioItem.query != undefined &&
-          !hasTextOnlyUndoForAudioKey(audioKey)
+          !hasTextOnlyHistoryForAudioKey(audioKey)
         ) {
           mutations.SET_AUDIO_QUERY({
             audioKey,
@@ -1496,6 +1506,17 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         { mutations, actions, state },
         options: { audioItem: AudioItem; audioKey?: AudioKey; cacheOnly?: boolean },
       ) => {
+        const initialAudioItem =
+          options.audioKey != undefined
+            ? state.audioItems[options.audioKey]
+            : undefined;
+        const initialText = initialAudioItem?.text;
+        const initialVoice =
+          initialAudioItem != undefined
+            ? { ...initialAudioItem.voice }
+            : undefined;
+        const initialQuery = initialAudioItem?.query;
+        const initialAccentPhrases = initialAudioItem?.query?.accentPhrases;
         const instance = await actions.INSTANTIATE_ENGINE_CONNECTOR({
           engineId: options.audioItem.voice.engineId,
         });
@@ -1503,13 +1524,17 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         if (options.audioKey != undefined) {
           const currentAudioItem = state.audioItems[options.audioKey];
           // AivisSpeech: 合成中にセルの内容やクエリが更新された場合は、古い合成結果で新しい AudioQuery を上書きしない
+          // fetchAudioFromAudioItem() は渡された options.audioItem.query の kana 等を書き換えることがあるため、
+          // 合成開始前に state から保持した値と比較する
           if (
             currentAudioItem != undefined &&
-            currentAudioItem.text === options.audioItem.text &&
-            currentAudioItem.voice.engineId === options.audioItem.voice.engineId &&
-            currentAudioItem.voice.speakerId === options.audioItem.voice.speakerId &&
-            currentAudioItem.voice.styleId === options.audioItem.voice.styleId &&
-            currentAudioItem.query?.kana === options.audioItem.query?.kana
+            initialVoice != undefined &&
+            currentAudioItem.text === initialText &&
+            currentAudioItem.voice.engineId === initialVoice.engineId &&
+            currentAudioItem.voice.speakerId === initialVoice.speakerId &&
+            currentAudioItem.voice.styleId === initialVoice.styleId &&
+            currentAudioItem.query === initialQuery &&
+            currentAudioItem.query?.accentPhrases === initialAccentPhrases
           ) {
             // fetchAudioFromAudioItem() でヒューリスティックに発音長を算出した AudioQuery を state に反映する
             mutations.SET_AUDIO_QUERY({
