@@ -10,6 +10,12 @@ import { createApp, h, unref } from "vue";
 import { Dialog, Quasar } from "quasar";
 import { store } from "@/store";
 import { audioStore } from "@/store/audio";
+import type {
+  AudioItem,
+  EditorAudioQuery,
+  FetchAudioResult,
+  State,
+} from "@/store/type";
 import { cloneWithUnwrapProxy } from "@/helpers/cloneWithUnwrapProxy";
 import { resetMockMode, uuid4 } from "@/helpers/random";
 import {
@@ -337,5 +343,247 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
     const fileName = store.getters.DEFAULT_AUDIO_FILE_NAME(audioKey);
     expect(fileName).toContain("不明な話者");
     expect(fileName.endsWith(".wav")).toBe(true);
+  });
+
+  test("削除済みの audioKey に対する SET_AUDIO_NOW_GENERATING が例外にならない", () => {
+    const deletedAudioKey = AudioKey(uuid4());
+
+    expect(() =>
+      store.commit("SET_AUDIO_NOW_GENERATING", {
+        audioKey: deletedAudioKey,
+        nowGenerating: false,
+      }),
+    ).not.toThrow();
+  });
+
+  test("FETCH_AUDIO の待機中にセルが削除された場合はプロパティ参照の TypeError ではなく AudioItem not found になる", async () => {
+    vi.useFakeTimers();
+    try {
+      const audioKey = AudioKey(uuid4());
+      const state: State = {
+        ...cloneWithUnwrapProxy(initialState),
+        audioKeys: [audioKey],
+        audioItems: {
+          [audioKey]: {
+            text: "",
+            voice: {
+              engineId: EngineId("engine-1"),
+              speakerId: SpeakerId("speaker-1"),
+              styleId: StyleId(0),
+            },
+          },
+        },
+      };
+      const dispatch = vi.fn();
+      const commit = vi.fn();
+      const fetchAudioAction = audioStore.actions.FETCH_AUDIO as unknown as (
+        context: unknown,
+        payload: { audioKey: AudioKey; cacheOnly?: boolean },
+      ) => Promise<FetchAudioResult>;
+      const context = {
+        state,
+        getters: { IS_ENGINE_READY: vi.fn(() => true) },
+        dispatch,
+        commit,
+      };
+
+      const promise = fetchAudioAction(context, { audioKey });
+      // 0.2 秒待機中にセルが削除された状況を再現する
+      delete state.audioItems[audioKey];
+      await Promise.all([
+        expect(promise).rejects.toThrow(
+          `AudioItem not found for key: ${audioKey}`,
+        ),
+        vi.advanceTimersByTimeAsync(200),
+      ]);
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("AudioQuery が未生成のセルでもエンジン起動済みなら FETCH_AUDIO がクエリ補完とプリセット適用を行う", async () => {
+    vi.useFakeTimers();
+    try {
+      const audioKey = AudioKey(uuid4());
+      const engineId = EngineId("engine-1");
+      const speakerId = SpeakerId("speaker-1");
+      const styleId = StyleId(1);
+      const presetKey = PresetKey("preset-1");
+      const fetchedQuery: EditorAudioQuery = {
+        accentPhrases: [],
+        speedScale: 1,
+        pitchScale: 0,
+        intonationScale: 1,
+        tempoDynamicsScale: 1,
+        volumeScale: 1,
+        prePhonemeLength: 0.1,
+        postPhonemeLength: 0.1,
+        pauseLength: null,
+        pauseLengthScale: 1,
+        outputSamplingRate: 44100,
+        outputStereo: false,
+        kana: "テスト",
+      };
+      const fetchAudioResult: FetchAudioResult = {
+        audioQuery: fetchedQuery,
+        blob: new Blob(),
+      };
+      const state: State = {
+        ...cloneWithUnwrapProxy(initialState),
+        audioKeys: [audioKey],
+        audioItems: {
+          [audioKey]: {
+            text: "テスト",
+            voice: { engineId, speakerId, styleId },
+            presetKey,
+          },
+        },
+        presetItems: {
+          [presetKey]: {
+            name: "高速プリセット",
+            speedScale: 1.5,
+            pitchScale: 0.1,
+            intonationScale: 1.2,
+            tempoDynamicsScale: 1.1,
+            volumeScale: 0.9,
+            prePhonemeLength: 0.2,
+            postPhonemeLength: 0.3,
+            pauseLengthScale: 1.3,
+          },
+        },
+      };
+      const commit = vi.fn((type: string, payload: unknown) => {
+        if (type === "SET_AUDIO_QUERY") {
+          const { audioKey: targetKey, audioQuery } = payload as {
+            audioKey: AudioKey;
+            audioQuery: EditorAudioQuery;
+          };
+          state.audioItems[targetKey].query = audioQuery;
+        }
+      });
+      let dispatchedAudioItemPayload:
+        | { audioItem: AudioItem; audioKey?: AudioKey }
+        | undefined;
+      const dispatch = vi.fn(async (type: string, payload?: unknown) => {
+        if (type === "FETCH_AUDIO_QUERY") {
+          return { ...fetchedQuery };
+        }
+        if (type === "FETCH_AUDIO_FROM_AUDIO_ITEM") {
+          dispatchedAudioItemPayload = payload as {
+            audioItem: AudioItem;
+            audioKey?: AudioKey;
+          };
+          return fetchAudioResult;
+        }
+        throw new Error(`Unexpected action: ${type}`);
+      });
+      const fetchAudioAction = audioStore.actions.FETCH_AUDIO as unknown as (
+        context: unknown,
+        payload: { audioKey: AudioKey; cacheOnly?: boolean },
+      ) => Promise<FetchAudioResult>;
+      const context = {
+        state,
+        getters: { IS_ENGINE_READY: vi.fn(() => true) },
+        commit,
+        dispatch,
+      };
+
+      const promise = fetchAudioAction(context, { audioKey });
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(promise).resolves.toBe(fetchAudioResult);
+
+      expect(dispatch).toHaveBeenCalledWith("FETCH_AUDIO_QUERY", {
+        text: "テスト",
+        engineId,
+        styleId,
+      });
+      expect(commit).toHaveBeenCalledWith(
+        "SET_AUDIO_QUERY",
+        expect.objectContaining({ audioKey }),
+      );
+      expect(state.audioItems[audioKey].query?.speedScale).toBe(1.5);
+      expect(dispatchedAudioItemPayload?.audioKey).toBe(audioKey);
+      expect(dispatchedAudioItemPayload?.audioItem.query?.speedScale).toBe(1.5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("FETCH_AUDIO のクエリ補完中にセルのテキストが変更された場合は古いクエリをストアへ書き戻さない", async () => {
+    vi.useFakeTimers();
+    try {
+      const audioKey = AudioKey(uuid4());
+      const engineId = EngineId("engine-1");
+      const speakerId = SpeakerId("speaker-1");
+      const styleId = StyleId(1);
+      const fetchedQuery: EditorAudioQuery = {
+        accentPhrases: [],
+        speedScale: 1,
+        pitchScale: 0,
+        intonationScale: 1,
+        tempoDynamicsScale: 1,
+        volumeScale: 1,
+        prePhonemeLength: 0.1,
+        postPhonemeLength: 0.1,
+        pauseLength: null,
+        pauseLengthScale: 1,
+        outputSamplingRate: 44100,
+        outputStereo: false,
+        kana: "テスト",
+      };
+      const fetchAudioResult: FetchAudioResult = {
+        audioQuery: fetchedQuery,
+        blob: new Blob(),
+      };
+      const state: State = {
+        ...cloneWithUnwrapProxy(initialState),
+        audioKeys: [audioKey],
+        audioItems: {
+          [audioKey]: {
+            text: "変更前のテキスト",
+            voice: { engineId, speakerId, styleId },
+          },
+        },
+      };
+      const commit = vi.fn();
+      let dispatchedAudioItemPayload:
+        | { audioItem: AudioItem; audioKey?: AudioKey }
+        | undefined;
+      const dispatch = vi.fn(async (type: string, payload?: unknown) => {
+        if (type === "FETCH_AUDIO_QUERY") {
+          // クエリ取得の非同期完了前にセルのテキストが書き換わった状況を再現する
+          state.audioItems[audioKey].text = "変更後のテキスト";
+          return { ...fetchedQuery };
+        }
+        if (type === "FETCH_AUDIO_FROM_AUDIO_ITEM") {
+          dispatchedAudioItemPayload = payload as {
+            audioItem: AudioItem;
+            audioKey?: AudioKey;
+          };
+          return fetchAudioResult;
+        }
+        throw new Error(`Unexpected action: ${type}`);
+      });
+      const fetchAudioAction = audioStore.actions.FETCH_AUDIO as unknown as (
+        context: unknown,
+        payload: { audioKey: AudioKey; cacheOnly?: boolean },
+      ) => Promise<FetchAudioResult>;
+      const context = {
+        state,
+        getters: { IS_ENGINE_READY: vi.fn(() => true) },
+        commit,
+        dispatch,
+      };
+
+      const promise = fetchAudioAction(context, { audioKey });
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(promise).resolves.toBe(fetchAudioResult);
+
+      expect(commit).not.toHaveBeenCalled();
+      expect(dispatchedAudioItemPayload?.audioKey).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

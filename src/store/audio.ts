@@ -634,6 +634,8 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         nowGenerating,
       }: { audioKey: AudioKey; nowGenerating: boolean },
     ) {
+      // AivisSpeech: 非同期の音声生成中にテキスト欄が削除された場合は状態更新をスキップする
+      if (state.audioStates[audioKey] == undefined) return;
       state.audioStates[audioKey].nowGenerating = nowGenerating;
     },
   },
@@ -1382,7 +1384,7 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
 
   FETCH_AUDIO: {
     async action(
-      { actions, state },
+      { actions, getters, mutations, state },
       { audioKey, ...options }: { audioKey: AudioKey; cacheOnly?: boolean },
     ) {
       // タイミングの関係で 0.2 秒待つ
@@ -1392,15 +1394,66 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
       // 0.2 秒はヒューリスティックな実測値
       await new Promise((resolve) => setTimeout(resolve, 200));
       // この時点でまだ AudioItem.text が空ならさらに 0.5 秒待つ
-      if (state.audioItems[audioKey].text === "") {
+      if (state.audioItems[audioKey]?.text === "") {
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
-      const audioItem: AudioItem = cloneWithUnwrapProxy(
-        state.audioItems[audioKey],
-      );
+      const rawAudioItem = state.audioItems[audioKey];
+      if (rawAudioItem == undefined) {
+        throw new Error(`AudioItem not found for key: ${audioKey}`);
+      }
+      let audioItem: AudioItem = cloneWithUnwrapProxy(rawAudioItem);
+      let writeBackAudioKey: AudioKey | undefined = audioKey;
+      // AivisSpeech: エンジン未起動時のセル生成などで AudioQuery が未生成のまま再生や書き出しが呼ばれた場合は、
+      // エンジンが利用可能な状態であればここで AudioQuery を補完する
+      if (
+        audioItem.query == undefined &&
+        getters.IS_ENGINE_READY(audioItem.voice.engineId)
+      ) {
+        const query = await actions.FETCH_AUDIO_QUERY({
+          text: extractYomiText(audioItem.text, {
+            enableMemoNotation: state.enableMemoNotation,
+            enableRubyNotation: state.enableRubyNotation,
+          }),
+          engineId: audioItem.voice.engineId,
+          styleId: audioItem.voice.styleId,
+        });
+        audioItem.query = query;
+        if (audioItem.presetKey != undefined) {
+          const preset = state.presetItems[audioItem.presetKey];
+          if (preset != undefined) {
+            audioItem = applyAudioPresetToAudioItem(audioItem, preset);
+          }
+        }
+        const latestAudioItem = state.audioItems[audioKey];
+        if (latestAudioItem == undefined) {
+          throw new Error(`AudioItem not found for key: ${audioKey}`);
+        }
+        // クエリ取得中にセル内容が変わっていなければストアへ書き戻し、
+        // すでに別経路で query が設定済みなら最新を使う。テキストや話者が変更済みで query 未生成のままなら書き戻さない
+        const isSameCellSnapshot =
+          latestAudioItem.text === audioItem.text &&
+          latestAudioItem.voice.engineId === audioItem.voice.engineId &&
+          latestAudioItem.voice.speakerId === audioItem.voice.speakerId &&
+          latestAudioItem.voice.styleId === audioItem.voice.styleId &&
+          latestAudioItem.presetKey === audioItem.presetKey;
+        if (
+          latestAudioItem.query == undefined &&
+          isSameCellSnapshot &&
+          audioItem.query != undefined
+        ) {
+          mutations.SET_AUDIO_QUERY({
+            audioKey,
+            audioQuery: audioItem.query,
+          });
+        } else if (latestAudioItem.query != undefined) {
+          audioItem = cloneWithUnwrapProxy(latestAudioItem);
+        } else {
+          writeBackAudioKey = undefined;
+        }
+      }
       return actions.FETCH_AUDIO_FROM_AUDIO_ITEM({
         audioItem,
-        audioKey,
+        audioKey: writeBackAudioKey,
         ...options,
       });
     },
