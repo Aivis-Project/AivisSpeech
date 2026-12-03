@@ -410,11 +410,16 @@ const QUIT_FORCE_EXIT_DELAY_MS = 10 * 1000;
 // Called before window closing
 app.on("before-quit", async (event) => {
   if (!appState.willQuit) {
-    event.preventDefault();
-    ipcMainSendProxy.CHECK_EDITED_AND_NOT_SAVE(windowManager.getWindow(), {
-      closeOrReload: "close",
-    });
-    return;
+    // AivisSpeech: 起動直後やウィンドウ破棄後に終了要求が来た場合、未保存確認を送るウィンドウが存在しないためそのまま終了処理へ進む
+    const win = windowManager.win;
+    if (win != undefined && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+      event.preventDefault();
+      ipcMainSendProxy.CHECK_EDITED_AND_NOT_SAVE(win, {
+        closeOrReload: "close",
+      });
+      return;
+    }
+    appState.willQuit = true;
   }
 
   if (isQuitCleanupAttempted) {
