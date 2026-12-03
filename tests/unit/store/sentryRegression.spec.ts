@@ -10,6 +10,7 @@ import { createApp, h, unref } from "vue";
 import { Dialog, Quasar } from "quasar";
 import { store } from "@/store";
 import { audioStore } from "@/store/audio";
+import { commandHistory } from "@/store/command";
 import type {
   AudioItem,
   EditorAudioQuery,
@@ -42,6 +43,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   store.replaceState(cloneWithUnwrapProxy(initialState));
+  commandHistory.undoCommands.talk.splice(0);
+  commandHistory.redoCommands.talk.splice(0);
   resetMockMode();
 });
 
@@ -431,6 +434,7 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
       };
       const state: State = {
         ...cloneWithUnwrapProxy(initialState),
+        enablePreset: true,
         audioKeys: [audioKey],
         audioItems: {
           [audioKey]: {
@@ -450,6 +454,12 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
             prePhonemeLength: 0.2,
             postPhonemeLength: 0.3,
             pauseLengthScale: 1.3,
+            morphingInfo: {
+              rate: 0.5,
+              targetEngineId: engineId,
+              targetSpeakerId: speakerId,
+              targetStyleId: StyleId(2),
+            },
           },
         },
       };
@@ -460,6 +470,12 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
             audioQuery: EditorAudioQuery;
           };
           state.audioItems[targetKey].query = audioQuery;
+        } else if (type === "SET_MORPHING_INFO") {
+          const { audioKey: targetKey, morphingInfo } = payload as {
+            audioKey: AudioKey;
+            morphingInfo: AudioItem["morphingInfo"];
+          };
+          state.audioItems[targetKey].morphingInfo = morphingInfo;
         }
       });
       let dispatchedAudioItemPayload:
@@ -502,9 +518,198 @@ describe("Sentryで見つかった状態不整合の回帰テスト", () => {
         "SET_AUDIO_QUERY",
         expect.objectContaining({ audioKey }),
       );
+      expect(commit).toHaveBeenCalledWith(
+        "SET_MORPHING_INFO",
+        expect.objectContaining({ audioKey }),
+      );
       expect(state.audioItems[audioKey].query?.speedScale).toBe(1.5);
+      expect(state.audioItems[audioKey].morphingInfo?.rate).toBe(0.5);
       expect(dispatchedAudioItemPayload?.audioKey).toBe(audioKey);
       expect(dispatchedAudioItemPayload?.audioItem.query?.speedScale).toBe(1.5);
+      expect(dispatchedAudioItemPayload?.audioItem.morphingInfo?.rate).toBe(0.5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("プリセット機能が無効のときは presetKey が残っている未生成セルへプリセット値を適用しない", async () => {
+    vi.useFakeTimers();
+    try {
+      const audioKey = AudioKey(uuid4());
+      const engineId = EngineId("engine-1");
+      const speakerId = SpeakerId("speaker-1");
+      const styleId = StyleId(1);
+      const presetKey = PresetKey("preset-1");
+      const fetchedQuery: EditorAudioQuery = {
+        accentPhrases: [],
+        speedScale: 1,
+        pitchScale: 0,
+        intonationScale: 1,
+        tempoDynamicsScale: 1,
+        volumeScale: 1,
+        prePhonemeLength: 0.1,
+        postPhonemeLength: 0.1,
+        pauseLength: null,
+        pauseLengthScale: 1,
+        outputSamplingRate: 44100,
+        outputStereo: false,
+        kana: "テスト",
+      };
+      const fetchAudioResult: FetchAudioResult = {
+        audioQuery: fetchedQuery,
+        blob: new Blob(),
+      };
+      const state: State = {
+        ...cloneWithUnwrapProxy(initialState),
+        enablePreset: false,
+        audioKeys: [audioKey],
+        audioItems: {
+          [audioKey]: {
+            text: "テスト",
+            voice: { engineId, speakerId, styleId },
+            presetKey,
+          },
+        },
+        presetItems: {
+          [presetKey]: {
+            name: "高速プリセット",
+            speedScale: 1.5,
+            pitchScale: 0.1,
+            intonationScale: 1.2,
+            tempoDynamicsScale: 1.1,
+            volumeScale: 0.9,
+            prePhonemeLength: 0.2,
+            postPhonemeLength: 0.3,
+            pauseLengthScale: 1.3,
+          },
+        },
+      };
+      const commit = vi.fn();
+      let dispatchedAudioItemPayload:
+        | { audioItem: AudioItem; audioKey?: AudioKey }
+        | undefined;
+      const dispatch = vi.fn(async (type: string, payload?: unknown) => {
+        if (type === "FETCH_AUDIO_QUERY") {
+          return { ...fetchedQuery };
+        }
+        if (type === "FETCH_AUDIO_FROM_AUDIO_ITEM") {
+          dispatchedAudioItemPayload = payload as {
+            audioItem: AudioItem;
+            audioKey?: AudioKey;
+          };
+          return fetchAudioResult;
+        }
+        throw new Error(`Unexpected action: ${type}`);
+      });
+      const fetchAudioAction = audioStore.actions.FETCH_AUDIO as unknown as (
+        context: unknown,
+        payload: { audioKey: AudioKey; cacheOnly?: boolean },
+      ) => Promise<FetchAudioResult>;
+
+      const promise = fetchAudioAction(
+        {
+          state,
+          getters: { IS_ENGINE_READY: vi.fn(() => true) },
+          commit,
+          dispatch,
+        },
+        { audioKey },
+      );
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(promise).resolves.toBe(fetchAudioResult);
+
+      expect(dispatchedAudioItemPayload?.audioItem.query?.speedScale).toBe(1);
+      expect(commit).not.toHaveBeenCalledWith(
+        "SET_MORPHING_INFO",
+        expect.anything(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("text のみの Undo 履歴がある未生成セルでは FETCH_AUDIO がストアへ query を書き戻さない", async () => {
+    vi.useFakeTimers();
+    try {
+      const audioKey = AudioKey(uuid4());
+      const engineId = EngineId("engine-1");
+      const speakerId = SpeakerId("speaker-1");
+      const styleId = StyleId(1);
+      const fetchedQuery: EditorAudioQuery = {
+        accentPhrases: [],
+        speedScale: 1,
+        pitchScale: 0,
+        intonationScale: 1,
+        tempoDynamicsScale: 1,
+        volumeScale: 1,
+        prePhonemeLength: 0.1,
+        postPhonemeLength: 0.1,
+        pauseLength: null,
+        pauseLengthScale: 1,
+        outputSamplingRate: 44100,
+        outputStereo: false,
+        kana: "ヘンコウゴ",
+      };
+      const fetchAudioResult: FetchAudioResult = {
+        audioQuery: fetchedQuery,
+        blob: new Blob(),
+      };
+      const state: State = {
+        ...cloneWithUnwrapProxy(initialState),
+        audioKeys: [audioKey],
+        audioItems: {
+          [audioKey]: {
+            text: "変更後",
+            voice: { engineId, speakerId, styleId },
+          },
+        },
+      };
+      commandHistory.undoCommands.talk.push({
+        id: "cmd-1" as never,
+        redoPatches: [
+          { op: "replace", path: ["audioItems", audioKey, "text"], value: "変更後" },
+        ],
+        undoPatches: [
+          { op: "replace", path: ["audioItems", audioKey, "text"], value: "変更前" },
+        ],
+      });
+      const commit = vi.fn();
+      let dispatchedAudioItemPayload:
+        | { audioItem: AudioItem; audioKey?: AudioKey }
+        | undefined;
+      const dispatch = vi.fn(async (type: string, payload?: unknown) => {
+        if (type === "FETCH_AUDIO_QUERY") {
+          return { ...fetchedQuery };
+        }
+        if (type === "FETCH_AUDIO_FROM_AUDIO_ITEM") {
+          dispatchedAudioItemPayload = payload as {
+            audioItem: AudioItem;
+            audioKey?: AudioKey;
+          };
+          return fetchAudioResult;
+        }
+        throw new Error(`Unexpected action: ${type}`);
+      });
+      const fetchAudioAction = audioStore.actions.FETCH_AUDIO as unknown as (
+        context: unknown,
+        payload: { audioKey: AudioKey; cacheOnly?: boolean },
+      ) => Promise<FetchAudioResult>;
+
+      const promise = fetchAudioAction(
+        {
+          state,
+          getters: { IS_ENGINE_READY: vi.fn(() => true) },
+          commit,
+          dispatch,
+        },
+        { audioKey },
+      );
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(promise).resolves.toBe(fetchAudioResult);
+
+      expect(commit).not.toHaveBeenCalled();
+      expect(dispatchedAudioItemPayload?.audioKey).toBeUndefined();
+      expect(dispatchedAudioItemPayload?.audioItem.query?.kana).toBe("ヘンコウゴ");
     } finally {
       vi.useRealTimers();
     }

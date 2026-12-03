@@ -25,6 +25,7 @@ import {
   DEFAULT_PROJECT_NAME,
 } from "./utility";
 import { createPartialStore } from "./vuex";
+import { commandHistory } from "./command";
 import { determineNextPresetKey } from "./preset";
 import {
   fetchAudioFromAudioItem,
@@ -975,7 +976,9 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         morphingInfo,
       }: { audioKey: AudioKey; morphingInfo: MorphingInfo | undefined },
     ) {
+      // AivisSpeech: 非同期の音声生成中にテキスト欄が削除された場合は状態更新をスキップする
       const item = state.audioItems[audioKey];
+      if (item == undefined) return;
       item.morphingInfo = morphingInfo;
     },
   },
@@ -1387,6 +1390,25 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
       { actions, getters, mutations, state },
       { audioKey, ...options }: { audioKey: AudioKey; cacheOnly?: boolean },
     ) {
+      // AivisSpeech: エンジン停止中のテキスト編集などで text だけを戻す Undo 履歴が残っている場合、
+      // ここでストアへ query を書き戻すと Undo 時に text と query が食い違うため書き戻しを抑止する
+      const hasTextOnlyUndoForAudioKey = (targetKey: AudioKey): boolean => {
+        return commandHistory.undoCommands.talk.some((command) => {
+          let touchesText = false;
+          let touchesQueryOrWholeItem = false;
+          for (const patch of command.undoPatches) {
+            if (patch.path[0] === "audioItems" && patch.path[1] === targetKey) {
+              if (patch.path.length === 2 || patch.path[2] === "query") {
+                touchesQueryOrWholeItem = true;
+              } else if (patch.path[2] === "text") {
+                touchesText = true;
+              }
+            }
+          }
+          return touchesText && !touchesQueryOrWholeItem;
+        });
+      };
+
       // タイミングの関係で 0.2 秒待つ
       // 再生開始ボタンを押す → テキストボックスのフォーカスが外れ IME 変換が確定 →
       // テキストが AudioItem に反映されるまでには若干のラグがあり、
@@ -1418,10 +1440,12 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
           styleId: audioItem.voice.styleId,
         });
         audioItem.query = query;
-        if (audioItem.presetKey != undefined) {
+        let isPresetApplied = false;
+        if (state.enablePreset && audioItem.presetKey != undefined) {
           const preset = state.presetItems[audioItem.presetKey];
           if (preset != undefined) {
             audioItem = applyAudioPresetToAudioItem(audioItem, preset);
+            isPresetApplied = true;
           }
         }
         const latestAudioItem = state.audioItems[audioKey];
@@ -1429,7 +1453,7 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
           throw new Error(`AudioItem not found for key: ${audioKey}`);
         }
         // クエリ取得中にセル内容が変わっていなければストアへ書き戻し、
-        // すでに別経路で query が設定済みなら最新を使う。テキストや話者が変更済みで query 未生成のままなら書き戻さない
+        // すでに別経路で query が設定済みなら最新を使う。テキストや話者が変更済み、または text のみの Undo 履歴がある場合は書き戻さない
         const isSameCellSnapshot =
           latestAudioItem.text === audioItem.text &&
           latestAudioItem.voice.engineId === audioItem.voice.engineId &&
@@ -1439,12 +1463,19 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         if (
           latestAudioItem.query == undefined &&
           isSameCellSnapshot &&
-          audioItem.query != undefined
+          audioItem.query != undefined &&
+          !hasTextOnlyUndoForAudioKey(audioKey)
         ) {
           mutations.SET_AUDIO_QUERY({
             audioKey,
             audioQuery: audioItem.query,
           });
+          if (isPresetApplied) {
+            mutations.SET_MORPHING_INFO({
+              audioKey,
+              morphingInfo: audioItem.morphingInfo,
+            });
+          }
         } else if (latestAudioItem.query != undefined) {
           audioItem = cloneWithUnwrapProxy(latestAudioItem);
         } else {
@@ -1470,11 +1501,22 @@ export const audioStore = createPartialStore<AudioStoreTypes>({
         });
         const result = await fetchAudioFromAudioItem(state, instance, options);
         if (options.audioKey != undefined) {
-          // fetchAudioFromAudioItem() でヒューリスティックに発音長を算出した AudioQuery を state に反映する
-          mutations.SET_AUDIO_QUERY({
-            audioKey: options.audioKey,
-            audioQuery: result.audioQuery,
-          });
+          const currentAudioItem = state.audioItems[options.audioKey];
+          // AivisSpeech: 合成中にセルの内容やクエリが更新された場合は、古い合成結果で新しい AudioQuery を上書きしない
+          if (
+            currentAudioItem != undefined &&
+            currentAudioItem.text === options.audioItem.text &&
+            currentAudioItem.voice.engineId === options.audioItem.voice.engineId &&
+            currentAudioItem.voice.speakerId === options.audioItem.voice.speakerId &&
+            currentAudioItem.voice.styleId === options.audioItem.voice.styleId &&
+            currentAudioItem.query?.kana === options.audioItem.query?.kana
+          ) {
+            // fetchAudioFromAudioItem() でヒューリスティックに発音長を算出した AudioQuery を state に反映する
+            mutations.SET_AUDIO_QUERY({
+              audioKey: options.audioKey,
+              audioQuery: result.audioQuery,
+            });
+          }
         }
         return result;
       },
