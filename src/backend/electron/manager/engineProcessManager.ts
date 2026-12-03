@@ -56,6 +56,8 @@ export class EngineProcessManager {
   additionalEngineInfos: EngineInfo[] = [];
   engineProcessContainers: Record<EngineId, EngineProcessContainer> = {};
   restartingEnginePromises: Partial<Record<EngineId, Promise<void>>> = {};
+  // AivisSpeech: 起動途中で終了や再起動の停止要求が入った際に、後続のエンジンプロセス生成を中断するための世代番号
+  private launchGeneration = 0;
 
   constructor(payload: {
     onEngineProcessError: (engineInfo: EngineInfo, error: Error) => void;
@@ -74,19 +76,24 @@ export class EngineProcessManager {
    * 全てのエンジンを起動する。
    */
   async runEngineAll() {
+    const generation = ++this.launchGeneration;
     const engineInfos = this.engineInfoManager.fetchEngineInfos();
     log.info(`Starting ${engineInfos.length} engine/s...`);
 
     for (const engineInfo of engineInfos) {
+      if (this.launchGeneration !== generation) {
+        log.info("Aborted launching remaining engines due to shutdown or reset");
+        return;
+      }
       log.info(`ENGINE ${engineInfo.uuid}: Start launching`);
-      await this.runEngine(engineInfo.uuid);
+      await this.runEngine(engineInfo.uuid, generation);
     }
   }
 
   /**
    * エンジンを起動する。
    */
-  async runEngine(engineId: EngineId) {
+  async runEngine(engineId: EngineId, expectedGeneration?: number) {
     const engineInfos = this.engineInfoManager.fetchEngineInfos();
     const engineInfo = engineInfos.find(
       (engineInfo) => engineInfo.uuid === engineId,
@@ -138,6 +145,15 @@ export class EngineProcessManager {
 
       // 代替ポートが見つからないとき
       if (altPort == undefined) {
+        if (
+          expectedGeneration != undefined &&
+          this.launchGeneration !== expectedGeneration
+        ) {
+          log.info(
+            `ENGINE ${engineId}: Aborted launch before port error dialog due to shutdown or reset`,
+          );
+          return;
+        }
         log.error(`ENGINE ${engineId}: No Alternative Port Found`);
         dialog.showErrorBox(
           `${engineInfo.name} の起動に失敗しました`,
@@ -188,6 +204,16 @@ export class EngineProcessManager {
 
     // Windows で他エンジンの CTRL_C_EVENT 送信中に spawn すると親の一時的な Ctrl+C 無視設定が継承されるため、送信完了まで待つ
     await waitForWin32CtrlCIdle();
+
+    if (
+      expectedGeneration != undefined &&
+      this.launchGeneration !== expectedGeneration
+    ) {
+      log.info(
+        `ENGINE ${engineId}: Aborted spawn because engine launch was cancelled`,
+      );
+      return;
+    }
 
     const engineProcess = spawn(enginePath, args, {
       cwd: path.dirname(enginePath),
@@ -243,6 +269,7 @@ export class EngineProcessManager {
    * 全てのエンジンに対し、各エンジンを終了するPromiseを返す。
    */
   killEngineAll(): Record<EngineId, Promise<void>> {
+    this.launchGeneration++;
     const killingProcessPromises: Record<EngineId, Promise<void>> = {};
 
     // FIXME: engineProcessContainersをMapにする

@@ -665,6 +665,9 @@ void app.whenReady().then(async () => {
   }
 
   await engineAndVvppController.launchEngines();
+  if (appState.willQuit) {
+    return;
+  }
   await windowManager.createWindow();
 });
 
