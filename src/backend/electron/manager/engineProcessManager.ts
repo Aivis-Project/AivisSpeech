@@ -432,6 +432,7 @@ export class EngineProcessManager {
     }
 
     // FIXME: killEngine関数を使い回すようにする
+    const generation = this.launchGeneration;
     const restartPromise = new Promise<void>((resolve, reject) => {
       const engineProcessContainer: EngineProcessContainer | undefined =
         this.engineProcessContainers[engineId];
@@ -451,7 +452,7 @@ export class EngineProcessManager {
           `ENGINE ${engineId}: Process is not started yet or already killed. Starting process...`,
         );
 
-        void this.runEngine(engineId);
+        void this.runEngine(engineId, generation);
         resolve();
         return;
       }
@@ -471,9 +472,16 @@ export class EngineProcessManager {
           clearTimeout(fallbackTimer);
           fallbackTimer = undefined;
         }
+        if (this.launchGeneration !== generation) {
+          log.info(
+            `ENGINE ${engineId}: Aborted restart because shutdown or reset occurred`,
+          );
+          resolve();
+          return;
+        }
         log.info(`ENGINE ${engineId}: Process killed. Restarting process...`);
 
-        void this.runEngine(engineId);
+        void this.runEngine(engineId, generation);
         resolve();
       };
 
