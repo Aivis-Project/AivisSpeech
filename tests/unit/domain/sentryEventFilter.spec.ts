@@ -295,6 +295,22 @@ describe("filterSentryErrorEvent", () => {
     expect(filterSentryErrorEvent(event)).toBe(event);
   });
 
+  it("操作履歴に OS の既定アプリ起動失敗ログが残っていても、無関係な例外は残す", () => {
+    const event: Event = {
+      ...generateExceptionEvent("TypeError", "Cannot read properties of undefined"),
+      breadcrumbs: [
+        {
+          type: "default",
+          category: "console",
+          message:
+            "Failed to open external URL: https://aivis-project.com/ Error: Failed to open: https://aivis-project.com/ (0x800401F5)",
+        },
+      ],
+    };
+
+    expect(filterSentryErrorEvent(event)).toBe(event);
+  });
+
   it("循環参照を含む追加情報でも送信前フィルタ内で例外を投げない", () => {
     const extra: Record<string, unknown> = {
       reason: "debug metadata",

@@ -14,6 +14,8 @@ const LOCAL_ENGINE_ERROR_ENDPOINT_PATTERN =
   /https?:\/\/(?:\[REDACTED_IP\]|(?:127\.0\.0\.1|localhost|\[[^\]]+\]|[0-9.]+)):\d+\/(?:version|engine_manifest|aivm_models|speaker_info|is_initialized_speaker|initialize_speaker|audio_query|mora_data|synthesis)\b/i;
 const INITIALIZE_SPEAKER_ENDPOINT_PATTERN =
   /https?:\/\/(?:\[REDACTED_IP\]|(?:127\.0\.0\.1|localhost|\[[^\]]+\]|[0-9.]+)):\d+\/initialize_speaker\b/i;
+const OS_EXTERNAL_OPEN_ERROR_PATTERN =
+  /Failed to open(?: URL|: .*\(0x[0-9a-f]+\))/i;
 
 const DROP_ERROR_PATTERNS: readonly RegExp[] = [
   /(?=[\s\S]*ZodError)(?=[\s\S]*"received":\s*"nan")(?=[\s\S]*"splitterPosition")(?=[\s\S]*"audioInfoPaneWidth")/i,
@@ -47,7 +49,6 @@ const DROP_ERROR_PATTERNS: readonly RegExp[] = [
   /Fatal Error: EXCEPTION_ACCESS_VIOLATION_READ[\s\S]*atidxx64\.dll/i,
   /Fatal Error: EXCEPTION_ACCESS_VIOLATION_READ[\s\S]*D3DCompiler_47\.dll/i,
   /v8::internal::GlobalHandles::Destroy/i,
-  /Failed to open(?: URL|: .*\(0x[0-9a-f]+\))/i,
 ];
 
 const DROP_ERROR_PREDICATES: readonly SentryEventPredicate[] = [
@@ -75,10 +76,35 @@ export const filterSentryErrorEvent = <TEvent extends Event>(
   event: TEvent,
   hint?: EventHint,
 ): TEvent | null => {
+  // 操作履歴 (breadcrumbs) に残った過去の警告ログで後続の無関係な例外を巻き込まないよう、例外本体とメッセージだけを集める
+  const collectPrimaryErrorText = (): string => {
+    const texts: string[] = [];
+    appendText(texts, event.message);
+    appendText(texts, hint?.originalException);
+    appendText(texts, hint?.syntheticException);
+    if (event.logentry != undefined) {
+      appendText(texts, event.logentry.message);
+      appendText(texts, event.logentry.params);
+    }
+    if (event.exception?.values != undefined) {
+      for (const exception of event.exception.values) {
+        appendText(texts, exception.type);
+        appendText(texts, exception.value);
+        appendText(texts, exception.mechanism);
+      }
+    }
+    return texts.join("\n");
+  };
+
   const eventText = collectSentryEventText(event, hint);
 
   // Sentry の issue 名だけに頼ると別経路の同名エラーを巻き込みやすいため、実イベントに出た署名だけを落とす
   if (matchesAnyPattern(DROP_ERROR_PATTERNS, eventText)) {
+    return null;
+  }
+
+  // OS の既定アプリ起動失敗は操作履歴に警告ログが残るため、例外本体やメッセージ自身が一致したイベントだけを落とす
+  if (OS_EXTERNAL_OPEN_ERROR_PATTERN.test(collectPrimaryErrorText())) {
     return null;
   }
 
