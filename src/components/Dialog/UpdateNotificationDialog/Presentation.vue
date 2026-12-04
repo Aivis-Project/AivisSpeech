@@ -23,7 +23,8 @@
               v-for="(item, descriptionIndex) of info.descriptions"
               :key="descriptionIndex"
             >
-              <li>{{ item }}</li>
+              <!-- eslint-disable-next-line vue/no-v-html -->
+              <li v-html="renderDescription(item)"></li>
             </template>
           </ul>
         </template>
@@ -223,6 +224,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { useMarkdownItWithoutHtml } from "@/plugins/markdownItPlugin";
 import { UpdateInfo } from "@/type/preload";
 
 const dialogOpened = defineModel<boolean>("dialogOpened", { default: false });
@@ -316,6 +318,17 @@ const downloadProgressText = computed(() => {
   )} / ${formatBytesAsMegabytes(props.downloadProgress.totalBytes)} (${percent}%)`;
 });
 
+const md = useMarkdownItWithoutHtml();
+
+/**
+ * リリースノートの箇条書き1行を、生 HTML を無効化したインライン Markdown として HTML へ変換する。
+ * @param description - 箇条書きの1行テキスト
+ * @returns サニタイズ済みのインライン HTML 文字列
+ */
+const renderDescription = (description: string): string => {
+  return md.renderInline(description);
+};
+
 const closeUpdateNotificationDialog = () => {
   dialogOpened.value = false;
 };
@@ -360,6 +373,16 @@ const openOfficialWebsite = () => {
 
     &:first-child {
       margin-top: 0 !important;
+    }
+
+    :deep(a) {
+      color: colors.$display-hyperlink;
+    }
+
+    :deep(code) {
+      padding: 2px 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.1);
     }
   }
 }

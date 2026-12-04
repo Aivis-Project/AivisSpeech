@@ -17,7 +17,8 @@
             v-for="(item, descriptionIndex) of info.descriptions"
             :key="descriptionIndex"
           >
-            <li>{{ item }}</li>
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <li v-html="renderDescription(item)"></li>
           </template>
         </ul>
         <h4>貢献者リスト</h4>
@@ -38,6 +39,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMarkdownItWithoutHtml } from "@/plugins/markdownItPlugin";
 import { UpdateInfo } from "@/type/preload";
 
 const props = defineProps<{
@@ -46,6 +48,17 @@ const props = defineProps<{
   updateInfos: UpdateInfo[];
   isUpdateAvailable: boolean;
 }>();
+
+const md = useMarkdownItWithoutHtml();
+
+/**
+ * リリースノートの箇条書き1行を、生 HTML を無効化したインライン Markdown として HTML へ変換する。
+ * @param description - 箇条書きの1行テキスト
+ * @returns サニタイズ済みのインライン HTML 文字列
+ */
+function renderDescription(description: string): string {
+  return md.renderInline(description);
+}
 
 // "VOICEVOX Contributors" などの特殊な Contributors 名に対応する GitHub Contributors ページの URL
 const voicevoxContributorsUrlMap: Record<string, string> = {
