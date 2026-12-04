@@ -170,7 +170,7 @@ AivisSpeech は、利用用途を束縛されない、自由な AI 音声合成�
 
 ### Q. AivisSpeech の有料化予定はありますか？
 
-1.1.0 時点で実装されている AivisSpeech の基本機能は、今後も無料でご利用いただけます。  
+1.3.0 時点で実装されている AivisSpeech の基本機能は、今後も無料でご利用いただけます。  
 将来的に有料プランを導入する可能性はありますが、その場合でも追加機能のみが対象となります。
 
 また、[AivisSpeech](https://github.com/Aivis-Project/AivisSpeech) / [AivisSpeech Engine](https://github.com/Aivis-Project/AivisSpeech-Engine) は LGPL-3.0 ライセンスのオープンソースソフトウェアです。  
