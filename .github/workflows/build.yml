@@ -610,12 +610,20 @@ jobs:
               print(f"No release notes entry found for {version}; skipping.")
               raise SystemExit(0)
 
+          def format_bullet(line: str) -> str:
+              if line.startswith("🚀 "):
+                  body = line[len("🚀 "):].strip()
+                  if body and "**" not in body:
+                      return f"* 🚀 **{body}**"
+              return f"* {line}"
+
           descriptions = entry["descriptions"]
+          formatted_bullets = [format_bullet(line) for line in descriptions]
           current_body = subprocess.check_output(
               ["gh", "release", "view", version, "--repo", repo, "--json", "body", "--jq", ".body"],
               text=True,
           ).strip()
-          if descriptions[0] in current_body:
+          if formatted_bullets[0] in current_body or descriptions[0] in current_body:
               print(f"Release notes for {version} already applied; skipping.")
               raise SystemExit(0)
 
@@ -628,7 +636,7 @@ jobs:
               )
               current_body = generated.get("body", "").strip()
 
-          bullets = "\n".join(f"* {line}" for line in descriptions)
+          bullets = "\n".join(formatted_bullets)
           marker = "## What's Changed"
           if marker in current_body:
               idx = current_body.index(marker)
