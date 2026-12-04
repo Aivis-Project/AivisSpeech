@@ -120,8 +120,13 @@ const builderOptions = {
   ],
   extraFiles: [
     {
+      // macOS の Contents/MacOS/ には Mach-O 実行バイナリのみを配置する必要があるため、
+      // 非実行ファイルの README.txt は Resources/ へ配置して Zip 展開後の署名・公証検証の失敗を防ぐ
       from: "build/README.txt",
-      to: extraFilePrefix + "README.txt",
+      to: join(
+        extraFilePrefix === "MacOS/" ? "Resources/" : "",
+        "README.txt",
+      ),
     },
     {
       from: AIVISSPEECH_ENGINE_DIR,
